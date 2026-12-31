@@ -47,7 +47,7 @@ func advance_passive(delta: float, host: Node3D, visual = null) -> bool:
 	# reads on the ordered path. Never carry a binding across a callback.
 	if model_only and sound == null: return false
 	if sound != null and (visual == null or visual.closed or not is_same(visual.phase, runtime) \
-			or not is_same(visual.state, runtime.state) or runtime.clock_host_position != visual._phase_host_position):
+			or not is_same(visual.state, runtime.state) or runtime.clock_host_position != visual._clock_host_reader):
 		return false
 	if not runtime.passive_duration(model_only): return false
 	if sound != null and (not runtime.clock_sound_position.is_valid() or not runtime.clock_host_position.is_valid()):

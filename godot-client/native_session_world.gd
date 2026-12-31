@@ -60,6 +60,7 @@ var _actor_reentry_serial := 0
 var _actor_reentries: Dictionary = {}
 var _actor_reentry_positions: Dictionary = {}
 var accepted_raw_area: Dictionary={}
+var accepted_raw_ui: Dictionary={}
 var accepted_facelift: Dictionary = {}
 var cancelled_connection:=-1
 var return_to_browser:=false
@@ -102,6 +103,7 @@ func movement_window_probe_snapshot() -> Dictionary:
 func runtime_features_snapshot() -> Dictionary:
 	var value: Dictionary=super.runtime_features_snapshot()
 	value.raw_world_area_reuse=true
+	value.raw_world_ui_reuse=true
 	value.raw_world_motion_receipts=true
 	value.snapshot_preparation={"enabled":snapshot_preparation_enabled,"requested":snapshot_preparation_choice(),"diagnostic":snapshot_preparation_diagnostic()}
 	return value
@@ -1742,6 +1744,13 @@ func receive_profiled(message: Dictionary) -> void:
 			if serial<=raw_serial or count<0 or count>65536 or not message.get("data") is Dictionary: fail("Invalid native raw-world header"); return
 			var mode:=str(message.data.get("bridgeMode","full"))
 			if mode not in ["full","delta"] or mode=="delta" and (accepted_raw_serial<0 or epoch<0 or int(message.data.get("bridgeBaseSerial",-2))!=accepted_raw_serial or int(message.generation)!=epoch): fail("Native raw-world delta has no accepted base"); return
+			if message.data.has("bridgeReuseUi"):
+				if mode != "delta" or not is_same(message.data.bridgeReuseUi, true) or not is_same(message.data.get("bridgeReuseArea"), true) \
+						or message.data.has("area") or accepted_raw_area.is_empty() or message.data.has("ui") or accepted_raw_ui.is_empty():
+					fail("Native raw-world UI reference has no accepted base")
+					return
+				message.data.erase("bridgeReuseUi")
+				message.data.ui = accepted_raw_ui
 			if message.data.has("bridgeReuseArea"):
 				var reuse: Variant=message.data.bridgeReuseArea
 				if mode!="delta" or not reuse is bool or not reuse or message.data.has("area") or accepted_raw_area.is_empty():fail("Native raw-world area reference has no accepted base");return
@@ -2357,6 +2366,7 @@ func reset_session() -> void:
 	raw_world={}
 	accepted_raw_serial=-1
 	accepted_raw_area={}
+	accepted_raw_ui={}
 	accepted_facelift={}
 func application_exit_policy() -> bool: return true
 func shutdown() -> void:
@@ -2774,6 +2784,10 @@ func accept_raw_snapshot_base(snapshot: Dictionary,presentation: Dictionary) -> 
 	_observe_entry_player_canonical(snapshot)
 	# Consumers read the decoded area as immutable snapshot input.
 	accepted_raw_area=snapshot.data.get("area",{})
+	# UI data is borrowed like the area. The desktop and window owners
+	# still consume every update, including changes to individual items.
+	var ui: Variant = snapshot.data.get("ui")
+	accepted_raw_ui = ui if ui is Dictionary else {}
 	var generation := int(snapshot.generation)
 	if int(accepted_facelift.get("generation", -1)) == generation: return
 	accepted_facelift={}

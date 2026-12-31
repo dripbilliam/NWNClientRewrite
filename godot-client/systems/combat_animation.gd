@@ -24,6 +24,7 @@ var _can_check_playback := false
 # Only the presentation facade installs this optional frame recorder.
 var base_profile
 var _owns_actor_metadata := false
+var _direct_base := false
 var pivots: Dictionary = {}
 var actors: Dictionary = {}
 var states: Dictionary = {}
@@ -66,6 +67,9 @@ func configure(value, roots: Dictionary, owns_actor_metadata: bool = false) -> v
 	rigs = value
 	_can_check_playback = is_instance_valid(rigs) and rigs.has_method("has_current_playback")
 	_owns_actor_metadata = owns_actor_metadata
+	const Facade := preload("res://systems/native_render/combat_rigs.gd")
+	_direct_base = owns_actor_metadata and get_script().get_base_script() == null \
+			and is_instance_valid(rigs) and rigs.get_script() == Facade
 	pivots = roots
 	last_ms = now()
 	if is_instance_valid(rigs) and not rigs.animation_event.is_connected(model_event):
@@ -79,6 +83,7 @@ func reset() -> void:
 	rigs = null
 	_can_check_playback = false
 	_owns_actor_metadata = false
+	_direct_base = false
 	pivots = {}
 	actors.clear()
 	states.clear()
@@ -201,14 +206,21 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 				s.erase("resting_stance_recheck")
 	elif s.has("resting_stance_recheck"):
 		s.erase("resting_stance_recheck")
+	# Only the built-in actor has a plain transform read. A substitute
+	# pivot, rate provider or admission cue may reenter before playback.
+	const Actor := preload("res://systems/native_render/actor_instance.gd")
+	var pivot: Variant = pivots.get(id)
+	var direct: bool = _direct_base and speed > 0.0 and base_profile == null and pivot is Node3D and pivot.get_script() == Actor
 	_publish_pivot_pose(id)
 	# Read the current admission after pivot publication. Ordinary observations
 	# carry a spent receipt, with no appearance cue or numeric pose to replay.
 	var receipt: Dictionary = actors[id].get("stock_admission", EMPTY_ACTOR)
 	if not is_same(receipt, EMPTY_ACTOR):
 		var cue := int(receipt.appearance_cue)
-		if (cue >= 0 or receipt.has("appearance_numeric")) and _prime_appearance(id, s, animation, speed, gait, receipt, cue):
-			return
+		if cue >= 0 or receipt.has("appearance_numeric"):
+			direct = false
+			if _prime_appearance(id, s, animation, speed, gait, receipt, cue):
+				return
 	var gait_animation := animation
 	var gait_start := 0.0
 	if not gait.is_empty():
@@ -230,6 +242,14 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 				# A null rule uses the base behavior, like an absent rule.
 				if rule != null:
 					loop = bool(rule)
+			# A bound ModelRigs always defers repeat eligibility to CX. No
+			# callback separated this request from the initial ensure().
+			const Facade := preload("res://systems/native_render/combat_rigs.gd")
+			if direct and rigs.get_script() == Facade:
+				var target: Variant = rigs.targets.get(id)
+				if is_instance_valid(target) and target.get_script() == Facade.ModelRigs and target.alloy_actor_bound(id):
+					_play_ensured(s, id, gait_animation, speed, loop, false, gait_start, false, false)
+					return
 			# CNWCAnimBase::PlayAnimation 0x140966bfa–c01 resolves either
 			# sign of zero to 1. Compare the rate the active body will receive.
 			# An outstanding immediate admission still needs the actual call.
@@ -481,6 +501,9 @@ func play(id: int, animation: int, speed: float, loop: bool, restart: bool = tru
 	var s := ensure(id)
 	if s.is_empty():
 		return false
+	return _play_ensured(s, id, animation, speed, loop, restart, start_time, immediate, queued_base_pose)
+
+func _play_ensured(s: Dictionary, id: int, animation: int, speed: float, loop: bool, restart: bool, start_time: float, immediate: bool, queued_base_pose: bool) -> bool:
 	var side := int(s.context.get("fieldE0", 0))
 	# The ordinary stock base setter substitutes 1.0 for an exact zero rate.
 	# Leave queued one-shots and other playback owners on their own rate rules.

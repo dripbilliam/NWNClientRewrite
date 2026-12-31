@@ -98,8 +98,10 @@ func _arrive(kind: int) -> bool:
 			and _fx.actor_step_row(WIZARD_ID, 2) == ["Snow","Snow","SW"]
 	_world.surface.table = installed
 	if not _check(custom and _fx.actor_step_row(WIZARD_ID, _material) == names, "physical surface row order"): return false
-	if not _ok(ClassDB.class_call_static(BACKEND,&"area_lights",gen,0,0,1,
-			0.35,0.35,0.35,0.65,0.65,0.65,0.65,0.45,1.0,1.0,1.0,2.0)): return false
+	# Use the same installed area clock as the other standalone actor tests.
+	var lighting := preload("res://tools/alloy/actor_lifetime_check.gd").sample_actor_clock(
+			stream.definition.tileset_name, gen, 0)
+	if not _ok(lighting): return false
 	if not _check(_presenter._request_weather(kind,0.0 if kind == 0 else 100.0) == 0
 			and _presenter._sync_weather_placement(gen), "weather " + _presenter._fault): return false
 	if not _view(): return false

@@ -942,7 +942,7 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 		# Even an empty SoundDuration usually has a live +0x118 handle.
 		if state.sound118 != null and (not is_instance_valid(world_audio) \
 				or world_audio.get_script() != Runtime.NativeEffectAudio \
-				or runtime.phase.clock_sound_position != world_audio.move_visual_clock):
+				or runtime.phase.clock_sound_position != world_audio.visual_clock_writer):
 			return DurationStep.DECLINED
 		if not clock.advance_passive(delta, pivot, runtime): return DurationStep.DECLINED
 		if not cached.selection_candidates.is_empty() and _needs_selection(cached.selection_candidates, _selection_type(state)):
@@ -1002,7 +1002,7 @@ func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) 
 	var pivot: Node3D = first.binding
 	var sound_writer: Callable
 	if is_instance_valid(world_audio) and world_audio.get_script() == Runtime.NativeEffectAudio:
-		sound_writer = world_audio.move_visual_clock
+		sound_writer = world_audio.visual_clock_writer
 	var index := next
 	while index < ids.size():
 		var entry: Variant = entries.get(ids[index])

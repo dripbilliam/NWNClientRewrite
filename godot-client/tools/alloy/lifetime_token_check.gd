@@ -37,6 +37,19 @@ func _initialize() -> void:
 	_expect("signed zero", {"nativeLifetime":-0.0, "clientKnownLifetime":0}, [["nativeLifetime",true,0], ["disclosureLifetime",true,0]])
 	_expect("wide", {"nativeLifetime":4294967296, "clientKnownLifetime":float(9007199254740991)},
 		[["nativeLifetime",true,4294967296], ["disclosureLifetime",true,9007199254740991]])
+	# A JSON number and the integer immediately beyond its exact range
+	# must not identify the same lifetime when an int token is available.
+	const LIMIT := 9007199254740992
+	var whole := {"nativeLifetime":float(LIMIT),"clientKnownLifetime":float(LIMIT)}
+	var adjacent := Lifetime.token({"nativeLifetime":LIMIT,"clientKnownLifetime":LIMIT + 1})
+	_check(Lifetime.matches(whole, Lifetime.token(whole)), "Exact wide carrier")
+	_check(not Lifetime.matches(whole, adjacent), "Do not round an adjacent integer token")
+	_check(Lifetime.matches({"nativeLifetime":LIMIT,"clientKnownLifetime":LIMIT + 1}, adjacent), "Keep full integer range")
+	for invalid_number in [7.000000000000001, 6.999999999999999, 0.5, -7.0, NAN, INF, -INF]:
+		_check(not Lifetime.matches({"nativeLifetime":invalid_number, "clientKnownLifetime":9.0}, known),
+			"Reject nonmatching native carrier " + str(invalid_number))
+		_check(not Lifetime.matches({"nativeLifetime":7.0, "clientKnownLifetime":invalid_number}, known),
+			"Reject nonmatching known carrier " + str(invalid_number))
 	var wire: Dictionary = JSON.parse_string('{"nativeLifetime":7,"disclosureLifetime":3,"clientKnownLifetime":9}')
 	_expect("wire priority", wire, known)
 	var saved := Lifetime.token(wire)

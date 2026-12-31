@@ -3,7 +3,7 @@ const {rawWorldObjectJson,stringify}=require('./raw-world-frames.cjs');
 class RawWorldDeltas{
  constructor(){this.reset();}
  reset(){this.base=null;this.pending=null;this.lastPlan=null;}
- plan({connection,generation,serial,data,reuseArea=false,source=null,clock=null,reuseFullObjectJson=false,reuseDeltaObjectJson=false}){
+ plan({connection,generation,serial,data,reuseArea=false,reuseUi=false,source=null,clock=null,reuseFullObjectJson=false,reuseDeltaObjectJson=false}){
   if(this.pending)throw Error('Raw world update is awaiting acknowledgement');
   const {objects,...header}=data??{};
   const registry=source?.objects??null;
@@ -96,6 +96,13 @@ class RawWorldDeltas{
   if(reuseArea&&sameArea&&header.area&&typeof header.area==='object'&&!Array.isArray(header.area)&&encodedArea!=='{}'){
    delete update.area;
    update.bridgeReuseArea=true;
+  }
+  // The comparison already includes all UI bytes. Reuse only across the
+  // exact acknowledged header, never on a control, area or receipt change.
+  if(reuseUi&&reuseArea&&sameArea&&update.bridgeReuseArea&&encodedHeader===this.base.header&&
+     header.ui&&typeof header.ui==='object'&&!Array.isArray(header.ui)&&Object.values(header.ui).some(value=>value!==undefined)){
+   delete update.ui;
+   update.bridgeReuseUi=true;
   }
   if(frameJson)Object.defineProperty(update,rawWorldObjectJson,{value:frameJson});
   return update;

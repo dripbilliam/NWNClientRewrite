@@ -159,6 +159,17 @@ func _exercise(pair: Array) -> void:
 	entry.runtime.phase.clock_host_position = func(_id): return null
 	_declines(fx, "custom host reader")
 	entry.runtime.phase.clock_host_position = reader
+	var writer: Callable = entry.runtime.phase.clock_sound_position
+	var alternate := Audio.new()
+	for custom in [func(_id, _point): pass, alternate.move_visual_clock, writer.bind(0)]:
+		entry.runtime.phase.clock_sound_position = custom
+		_declines(fx, "replaced sound writer")
+	entry.runtime.phase.clock_sound_position = writer
+	var primary = fx.world_audio
+	fx.world_audio = alternate
+	_declines(fx, "replaced audio owner")
+	fx.world_audio = primary
+	alternate.free()
 	entry.runtime.pending_geometry = 1
 	_declines(fx, "pending geometry")
 	entry.runtime.pending_geometry = 0

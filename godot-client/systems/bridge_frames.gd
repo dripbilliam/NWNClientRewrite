@@ -2,6 +2,16 @@ extends RefCounted
 
 const MAX_JSON := 1048576
 const MAX_BINARY := 8388608
+const PARALLEL_BYTES := 4096
+
+# A worker only owns a complete, detached line. No scene, network or session
+# objects are accessed, and the feed always joins before validating either line.
+class JsonLine:
+	var bytes: PackedByteArray
+	var value: Variant
+	func decode() -> void:
+		value = JSON.parse_string(bytes.get_string_from_utf8())
+
 var pending := PackedByteArray()
 var failure := ""
 # Private accounting beside feed's unchanged message API; never trust a size
@@ -14,7 +24,7 @@ func reject(reason: String) -> Array:
 	last_frame_sizes.clear()
 	return []
 
-func feed(bytes: PackedByteArray) -> Array:
+func feed(bytes: PackedByteArray, allow_pair: bool = true) -> Array:
 	last_frame_sizes.clear()
 	if not failure.is_empty():
 		return []
@@ -23,6 +33,8 @@ func feed(bytes: PackedByteArray) -> Array:
 	# Consume a batch by offset. Repeatedly slicing the unread suffix copied it
 	# once per message during raw-world bursts, although parsing never mutates it.
 	var cursor:=0
+	var decoded_end := -1
+	var decoded_next: Variant
 	while cursor<pending.size():
 		if pending[cursor] == 0x89:
 			if pending.size()-cursor < 8:
@@ -66,14 +78,40 @@ func feed(bytes: PackedByteArray) -> Array:
 			frames.append(metadata)
 			last_frame_sizes.append(8+length)
 		else:
-			var end := pending.find(10,cursor)
+			var end := decoded_end if decoded_end >= 0 else pending.find(10,cursor)
 			if end < 0:
 				if pending.size()-cursor > MAX_JSON:
 					return reject("Oversized partial JSON bridge frame")
 				break
 			if end-cursor > MAX_JSON:
 				return reject("Oversized JSON bridge frame")
-			var value: Variant = JSON.parse_string(pending.slice(cursor, end).get_string_from_utf8())
+			var value: Variant
+			if decoded_end >= 0:
+				value = decoded_next
+				decoded_next = null
+				decoded_end = -1
+			else:
+				# Raw world headers and object chunks usually arrive in the same
+				# read. Overlap their parses without queuing another frame.
+				var next := end + 1
+				if allow_pair and end-cursor >= PARALLEL_BYTES and pending.size()-next > PARALLEL_BYTES \
+						and pending[next] != 0x89 and OS.get_thread_caller_id() == OS.get_main_thread_id():
+					var limit := pending.find(10, next)
+					if limit-next >= PARALLEL_BYTES and limit-next <= MAX_JSON:
+						decoded_end = limit
+				if decoded_end >= 0:
+					allow_pair = false
+					var first := JsonLine.new()
+					first.bytes = pending.slice(cursor, end)
+					var task := WorkerThreadPool.add_task(first.decode, true, "World header JSON")
+					decoded_next = JSON.parse_string(pending.slice(next, decoded_end).get_string_from_utf8())
+					if task < 0:
+						first.decode()
+					elif WorkerThreadPool.wait_for_task_completion(task) != OK:
+						return reject("Could not decode parallel bridge frame")
+					value = first.value
+				else:
+					value = JSON.parse_string(pending.slice(cursor, end).get_string_from_utf8())
 			if not value is Dictionary:
 				return reject("Invalid JSON bridge frame")
 			if value.get("kind") == "particle-stream":

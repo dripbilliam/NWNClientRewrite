@@ -251,15 +251,29 @@ func set_world(epoch: int,area: int,controlled: int,raw_objects: Dictionary,head
 	Timing.finish("snapshot_ui_desktop_header_ms",began)
 func retain_replaced_raw_state(replacement: Dictionary) -> void:
 	if not raw_data_retirement_enabled or objects.is_empty() or is_same(objects,replacement): return
-	# Only raw JSON protocol maps enter this packet. UI controls, projected menu
-	# state and GPU resources remain on main. A same-map incremental update is
-	# still live and never schedules disposal. The session owner fences two
-	# frames and bounds pending packets before dropping these extra references.
+	_defer_decoded_data({"ui_objects":objects,"ui_header":state})
+
+func retain_delta_rows(incoming: Array, removed: Array) -> void:
+	if not raw_data_retirement_enabled or objects.is_empty(): return
+	# Incremental updates keep the live map. Hold only its superseded JSON
+	# rows and header so freeing nested arrays cannot stall this commit.
+	var previous: Array = []
+	for row in incoming:
+		var old: Variant = objects.get(int(row.id))
+		if old != null and not is_same(old, row): previous.append(old)
+	for id in removed:
+		var old: Variant = objects.get(int(id))
+		if old != null: previous.append(old)
+	_defer_decoded_data({"ui_rows":previous,"ui_header":state})
+
+func _defer_decoded_data(payload: Dictionary) -> void:
+	# A worker drops only the wrapper's references after two frames. The
+	# dictionaries themselves may still be borrowed by current readers.
 	var ancestor:=get_parent()
 	while is_instance_valid(ancestor):
 		var owner=ancestor.get_meta("native_data_retirement") if ancestor.has_meta("native_data_retirement") else null
 		if is_instance_valid(owner) and not owner.closed:
-			owner.defer_release({"ui_objects":objects,"ui_header":state})
+			owner.defer_release(payload)
 			raw_data_retirements+=1; return
 		ancestor=ancestor.get_parent()
 func actor() -> Dictionary: return objects.get(actor_id,{})

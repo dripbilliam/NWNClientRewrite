@@ -17,6 +17,12 @@ static func _matches_field(row: Variant,key: String,value: Variant) -> bool:
 	# Live packets usually already have canonical integer fields.
 	if value is int and value >= 0:
 		return is_same(row[1], true) and is_same(row[2], value)
+	# JSON carriers are doubles. A known nonnegative integer within the
+	# exact double range can be compared without normalizing each read.
+	if value is float and is_same(row[1], true):
+		var expected: Variant = row[2]
+		if expected is int and expected >= 0 and expected <= 9007199254740991:
+			return value == expected
 	var result: Variant=_normalized(value)
 	return is_same(row[1],result!=null) and is_same(row[2],result)
 static func _normalized(value: Variant) -> Variant:

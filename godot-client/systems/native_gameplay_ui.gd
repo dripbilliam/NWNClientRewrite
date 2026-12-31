@@ -536,6 +536,8 @@ func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: A
 		restore_inventory_parent()
 		project_inventory_visibility()
 	controlled_id=controlled
+	if header.get("bridgeMode") == "delta" and is_same(desktop.objects, text.objects):
+		desktop.retain_delta_rows(objects, removed)
 	var changed_ids:=_update_disclosures(objects,removed)
 	Timing.finish("snapshot_ui_object_map_ms",began); began=Timing.begin()
 	observe_actor_names(header,objects,removed)

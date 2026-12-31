@@ -1475,7 +1475,9 @@ func _receive_protocol_input(available: int, poll_error: int = OK) -> bool:
 	# Count successful reads, including fragments still held by the decoder.
 	# On failure the engine may return a buffer padded to the requested size.
 	protocol_input_bytes += chunk[1].size()
-	var messages := frames.feed(chunk[1])
+	# Keep startup and the bounded shutdown drain independent of worker scheduling.
+	var allow_pair: bool = not closing and initialized and is_instance_valid(gameplay_ui) and gameplay_ui.presentation_admitted
+	var messages := frames.feed(chunk[1], allow_pair)
 	FrameProfile.finish("protocol_read_decode", began)
 	if not frames.failure.is_empty():
 		if not closing: fail(frames.failure)

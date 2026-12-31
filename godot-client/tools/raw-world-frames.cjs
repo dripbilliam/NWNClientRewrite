@@ -2,12 +2,13 @@ const stringify=value=>JSON.stringify(value,(_key,v)=>typeof v==='bigint'?{nativ
 const rawWorldObjectJson=Symbol('owned world object JSON');
 // Transport framing only: raw server objects remain opaque. Keep every frame
 // below Godot's wire bound without producing geometry, images or animation.
-function* rawWorldFrames({serial,generation,data,connection},maximum=1024*1024){
+function* rawWorldFrames({serial,generation,data,connection,pairChunks=false},maximum=1024*1024){
  if(!Number.isSafeInteger(serial)||serial<1||!Number.isSafeInteger(generation)||generation<0||!Array.isArray(data?.objects)||data.objects.length>65536)throw Error('Invalid raw world envelope');
  const {objects,...header}=data;
  if(connection!==undefined&&(!Number.isSafeInteger(connection)||connection<0))throw Error('Invalid raw world connection');
  const encode=frame=>{const text=stringify(connection===undefined?frame:{...frame,connection});if(Buffer.byteLength(text)>maximum)throw Error('Raw protocol record exceeds frame bound');return text+'\n';};
- yield encode({kind:'raw-world-begin',serial,generation,count:objects.length,data:header});
+ const begin=encode({kind:'raw-world-begin',serial,generation,count:objects.length,data:header});
+ yield begin;
  const cached=data[rawWorldObjectJson];
  if(cached){
   const prefix=stringify({kind:'raw-world-chunk',serial,generation}).slice(0,-1)+',"objects":[';
@@ -27,6 +28,24 @@ function* rawWorldFrames({serial,generation,data,connection},maximum=1024*1024){
     yield chunk(batch,size);batch=[];size=0;
    }
    batch.push(json);size+=bytes+1;
+  }
+  // An acknowledged UI leaves a small header and one large chunk. Only
+  // split a complete chunk when both halves can use the parallel reader.
+  if(pairChunks&&data.bridgeReuseUi&&batch.length===cached.length&&batch.length>1&&
+     size+2*envelopeBytes>=8194&&Buffer.byteLength(begin)<=4096){
+   let left=0,split=0,firstBytes=0;
+   for(let i=0;i<batch.length-1;i++){
+    left+=Buffer.byteLength(batch[i])+1;
+    if(left+envelopeBytes-1<4096)continue;
+    if(size-left+envelopeBytes-1<4096)break;
+    if(!split||Math.abs(size-2*left)<Math.abs(size-2*firstBytes)){split=i+1;firstBytes=left;}
+    if(2*left>=size)break;
+   }
+   if(split){
+    yield chunk(batch.slice(0,split),firstBytes);
+    batch=batch.slice(split);
+    size-=firstBytes;
+   }
   }
   if(batch.length)yield chunk(batch,size);
   yield encode({kind:'raw-world-end',serial,generation});

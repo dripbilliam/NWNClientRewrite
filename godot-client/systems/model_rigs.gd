@@ -80,8 +80,9 @@ func alloy_animation_event(generation: int, id: int, binding: int, index: int, e
 	var serial := int(model.get("play_serial", 0))
 	# The model callback gets the original Gob event, including lifecycle
 	# notifications. Only the designated gameplay source owns combat/audio.
-	model_event.emit(id, index, event_name, serial)
-	if not _actor_events_bound or binding != _binding_serial or not _cue_actor_is_live(id, entry): return true
+	if model_event.has_connections():
+		model_event.emit(id, index, event_name, serial)
+		if not _actor_events_bound or binding != _binding_serial or not _cue_actor_is_live(id, entry): return true
 	if not model.get("event_source", false): return true
 	var key := event_name.to_lower()
 	if key in CreatureBodyPlayback.WEAPON_COMPLETIONS or not (key.begins_with("start") or key.begins_with("loop") or key.begins_with("done")):
@@ -905,7 +906,7 @@ func _play_stock_body(id: int, model_index: int, animation: int, name: String, r
 	var model: Dictionary = entry.models[model_index]
 	if _actor_events_bound and id == _alloy_object:
 		if model.play_animation.call(name, rate, (0 if loop else 1) | (2 if immediate else 0), start_time) \
-				and _cue_actor_is_live(id, entry) and (animation == 0 or model.has("pole_idle")):
+				and (animation == 0 or model.has("pole_idle")) and _cue_actor_is_live(id, entry):
 			_sync_pole_idle(entry, model, null, animation, immediate)
 		return true
 	if model.has("play_animation") and not model.has("stock_body_owner"): return false

@@ -23,6 +23,8 @@ var _geometry_anchors: Dictionary = {}
 var color_first := Vector3.ZERO
 var color_second := Vector3.ZERO
 var _ordinary_phase_host_read := false
+# Keep the original method separate from the phase's replaceable callback.
+var _clock_host_reader: Callable = _phase_host_position
 var _target_id := -1
 var _target_token := 0
 var _duration_id := -1
@@ -96,8 +98,8 @@ func configure(owner, id: int, data: Dictionary) -> bool:
 			phase.passive_duration_id = _duration_id
 	var audio = manager.client.world_audio
 	if is_instance_valid(audio) and audio.get_script() == NativeEffectAudio:
-		phase.clock_host_position = _phase_host_position
-		phase.clock_sound_position = audio.move_visual_clock
+		phase.clock_host_position = _clock_host_reader
+		phase.clock_sound_position = audio.visual_clock_writer
 	clock = Clock.new()
 	add_child(clock)
 	clock.configure(phase)

@@ -67,6 +67,80 @@ The [v0.18.6 host check](updates/check-host.ps1) runs both procedural cases with
 
 ## Walking measurements on v0.18.6
 
+### December 31 world updates and actor input
+
+`raw-world-end` commits a received world update. On 277 updates per build
+matched by object count, movement markers and perception candidates, mean
+commit time fell from 2.534 to 2.342 ms. Including the preceding decode,
+mean time fell from 3.148 to 2.680 ms. Across 407 original and 406 updated
+single-delta observations, 94 and 30 respectively took at least 4 ms including
+decode. The separate attribution runs were `96c51b8d32` and `c5dc235dfa`.
+
+The session host now reuses the UI of an identical acknowledged header in
+the same area. The reader can parse two complete large JSON lines in
+parallel once per read during gameplay, joining before validation and ordered
+delivery. The desktop hands superseded rows to the existing two-frame
+retirement queue. Repeated base playback can reuse one actor validation
+before callbacks. Every native request and gameplay completion remains live.
+The client checks JSON lifetimes against exact integer tokens and keeps full
+normalization for wide and malformed values.
+
+The table compares `0b3bf174` with these changes on the same private DensePerf
+module at 3440×1369 on the secondary monitor. Both used the same v0.18.6
+managed and Rust binaries, four active point shadows and sunlight. Each row
+covers three sessions with three complete ten-second focused windows per
+session. Actor and effect counts are approximate live means. These sessions
+omit the extra attribution timers.
+
+| Map | Build | Intervals | Actors / effects | ms/frame | FPS | ≥18 ms | Protocol ms | Pose inputs ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| closed | Original | 6,078 | 47.88 / 95.74 | 14.819 | 67.48 | 374 (6.15%) | 0.308 | 2.595 |
+| closed | Updated | 6,062 | 47.55 / 95.89 | 14.858 | 67.30 | 382 (6.30%) | 0.274 | 2.552 |
+| open | Original | 6,067 | 47.85 / 96.00 | 14.848 | 67.35 | 393 (6.48%) | 0.302 | 2.598 |
+| open | Updated | 6,061 | 47.53 / 95.98 | 14.860 | 67.29 | 348 (5.74%) | 0.273 | 2.513 |
+
+Combined FPS was 67.41 vs 67.30. Protocol processing on the worst saved
+frame of each slow burst averaged 4.668 vs 3.908 ms (167 vs 157 logged
+peaks). The slow-frame rate fell from 6.32% to 6.02% overall but rose
+slightly with the map closed. The targeted savings did not raise sustained
+FPS. The wider 42-second observation windows contained no gap of 33 ms or
+more. This comparison does not establish whether rarer long hitches remain.
+
+Run order was original, updated, updated, original, original, updated.
+The session IDs were `b566713266`, `f7a00b2e09`, `3616dd8ca8`, `8592f14750`,
+`6820b7536b` and `1a23b14171`. All passed travel, return, rejoin and shutdown
+without lost log records, position errors or texture retries in the sampled windows.
+
+### December 31 effect clock follow-up
+
+The native effect owner retains its ordinary reader and writer method
+references for validation. It still checks the current target and mutable
+callbacks before advancing each effect. CX retains model motion and rendering.
+The existing duration regression now also substitutes a lambda, a bound
+method, a second writer of the same class and a replacement audio owner.
+
+The isolated 48-owner check updated three passive effects per owner for
+840 steps after 120 warmups. Final phase, clock and sound data were identical.
+Median time was 758, 715, 719 and 742 microseconds in original, updated,
+updated, original order. The smaller mixed-program test was inconclusive.
+
+Six live sessions compared the world-update build above with and without
+this follow-up. EffectVisuals averaged 1.749 vs 1.713 ms across both map
+states. Closed-map time per effect was 12.00 vs 11.74 microseconds and
+open-map time was 12.02 vs 11.98. The original arm had 12,184 focused
+intervals at 67.65 FPS. The updated arm had 12,316 at 68.37 FPS. Other
+stages and actor populations varied too. These results support a small
+saving in the effect loop. They do not isolate an FPS gain.
+
+Runs were `ef880255d5`, `00d5981b39`, `eeffeb36a3`, `e996b888ce`,
+`761bd3e2f5`, `8bf4538f8e` in the same order as the world-update comparison.
+
+A final single pair against `0b3bf174` (`4d541d0c8e` and `8c19d1bf4c`) included all 15 production files.
+The original averaged 67.51 FPS and 14.812 ms over 4,053 intervals.
+The updated client averaged 67.88 FPS and 14.732 ms over 4,077.
+The share of native intervals at or above 18 ms was 6.00% vs 3.56%.
+A single pair cannot establish a sustained frame-rate change.
+
 ### December 30 sustained FPS after redraw changes
 
 **The crowded walk improved from 59.09 to 67.35 FPS (1.14×).** The fraction at or above 18 ms fell by 64.6% relative to the original. For this workload 2× means 118.18 FPS or 8.46 ms per frame. The update is still 6.39 ms over that budget. The lighter route improved from 70.56 to 93.49 FPS (1.33×). Its longest interval increased from 32.53 to 34.20 ms.

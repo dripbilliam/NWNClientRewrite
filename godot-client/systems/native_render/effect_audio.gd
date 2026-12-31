@@ -3,6 +3,9 @@ extends "res://systems/world_audio.gd"
 # Other NWN audio encodings remain explicit diagnostics, never JS preparation.
 # Phase start/stop and voice ownership use the ordinary sound provider. Its
 # per-tick input is the live Godot-space position after the program callback.
+# Stable identity of this owner for comparison with mutable phase callbacks.
+var visual_clock_writer: Callable = move_visual_clock
+
 func move_visual_clock(id: int, point: Vector3) -> void:
 	var voice: Variant = voices.get(id)
 	if voice == null: return

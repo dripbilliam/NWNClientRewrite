@@ -3300,6 +3300,7 @@ async function finish(reason){
    if(message.debugNetwork===true)networkApplicationJournal.setPreference(session,message.connection,true);
    if(message.debugAssert===true)debugAssertJournal.setPreference(session,message.connection,true);
    report.rawWorldAreaReuse=message.runtimeFeatures?.raw_world_area_reuse===true;
+   report.rawWorldUiReuse=alloyRenderer&&!recordLoading&&!worldRadialCapture&&!creationApplyDiagnostic&&!directHandoffCheck&&message.runtimeFeatures?.raw_world_ui_reuse===true;
    report.rawWorldMotionReceipts=message.runtimeFeatures?.raw_world_motion_receipts===true;
    if(startupFeatureManifest){startupFeatureManifest.nativeStartup=message.runtimeFeatures;startupFeatureManifest.verification=featureManifest.verifyNativeObservation(startupFeatureManifest,message.runtimeFeatures);await fs.writeFile(output.replace(/\.json$/,'.startup.json'),JSON.stringify(startupFeatureManifest,null,2)+'\n');if(startupFeatureManifest.verification.status==='rejected'){void finish('Native startup feature verification failed: '+startupFeatureManifest.verification.errors.join('; '));return;}}
    lobby.emit();report.startupSurface=localCheck?'browser':'main-menu';send({kind:localCheck?'browser-open':'main-menu-open'});return;
@@ -4572,7 +4573,7 @@ async function finish(reason){
   };
   const clock=hostDelayEnabled?rawBridgeClock:null;
   const changed=worldDeltas.plan({serial,generation,data,source,connection:lobby.connection,reuseArea:report.rawWorldAreaReuse,
-   clock,reuseFullObjectJson:true,reuseDeltaObjectJson:alloyRenderer});
+   clock,reuseUi:report.rawWorldUiReuse,reuseFullObjectJson:true,reuseDeltaObjectJson:alloyRenderer});
   const work=worldDeltas.lastPlan;
   if(work.sparse)rawWorldBridgeWork.sparsePlans++;else rawWorldBridgeWork.censusPlans++;
   rawWorldBridgeWork.scannedRows+=work.scannedRows;
@@ -4591,9 +4592,10 @@ async function finish(reason){
   if(!changed){settleControlledSnapshotWake(controlDelivery,null,null,controlWake);return;}
   report.rawWorldUpdates??={full:0,delta:0,objects:0,removed:0};report.rawWorldUpdates[changed.bridgeMode]++;report.rawWorldUpdates.objects+=changed.objects.length;report.rawWorldUpdates.removed+=changed.removedObjectIds.length;
   if(changed.bridgeReuseArea)report.rawWorldUpdates.areasReused=(report.rawWorldUpdates.areasReused??0)+1;
+  if(changed.bridgeReuseUi)report.rawWorldUpdates.uiReused=(report.rawWorldUpdates.uiReused??0)+1;
   const arrival=entryPlayerArrivalSessions.get(session);
   const controlledBridge=arrival?.bridgeCandidate(session,changed.objects,serial);
-  let frames=rawWorldFrames({serial,generation,data:changed,connection:lobby.connection});
+  let frames=rawWorldFrames({serial,generation,data:changed,connection:lobby.connection,pairChunks:report.rawWorldUiReuse});
   if(clock)frames=profileRawWorldFrames(frames);
   if(worldRadialCapture&&!worldRadialCapture.work){frames=[...frames];void worldRadialCapture.captureFrames(frames).catch(()=>finish('Owned first native snapshot capture failed'));}
   if(creationApplyDiagnostic&&!creationApplyDiagnostic.snapshot){frames=[...frames];creationApplyDiagnostic.rawFrames(frames,{connection:lobby.connection,generation,serial,areaId:session.world.areaId});observeCreationCpu();}
