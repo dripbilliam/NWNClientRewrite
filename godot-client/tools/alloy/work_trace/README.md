@@ -78,23 +78,30 @@ Run this from the repository root with a completed isolated host build. Its host
 pwsh -File godot-client/tools/alloy/work_trace/check-ice.ps1 -BuildRoot $buildRoot -Install $gameRoot
 ```
 
-The test compares a single texture publication per wizard with ordinary effect 465 startup. It runs both orders in fresh processes and restores both appearances between pairs. The cold pair is the first use of ice in the process. The warm pair shares CX's retained texture. Generated test source IDs 111/121 identify the control and 211/212/221/222 identify the first and second normal publications on the two owners. They are fixture labels. The original actor IDs and lifetimes remain on the work. The [fixture](../ice_lookup_check.gd) checks installed models and resource availability before issuing the first request.
+The [fixture](../ice_lookup_check.gd) reads installed models and resource availability before it issues the first request. Two wizards share ice (effect 465). The control submits the texture once per wizard. The normal path runs both placement and attachment. Each path checks the native texture and restores both appearances. Two fresh processes reverse the order so each path runs both cold and warm.
 
-| Catalog operation for both actors | Cold single | Cold normal | Warm single | Warm normal |
-| --- | ---: | ---: | ---: | ---: |
-| MTR resolution | 1 | 1 | 0 | 0 |
-| TXI resolution | 1 | 51 | 0 | 50 |
-| Format probes | 4 | 204 | 0 | 200 |
-| TGA location | 1 | 51 | 0 | 50 |
-| **Total** | **7** | **307** | **0** | **300** |
+| Catalog operation for both actors | Cold before | Cold expected | Cold observed | Warm before | Warm expected | Warm observed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MTR resolution | 1 | 1 | 1 | 0 | 0 | 0 |
+| TXI resolution | 51 | 1 | 1 | 50 | 0 | 0 |
+| Format probes | 204 | 4 | 4 | 200 | 0 | 0 |
+| TGA location | 51 | 1 | 1 | 50 | 0 | 0 |
+| **Total** | **307** | **7** | **7** | **300** | **0** | **0** |
 
-The observed totals matched these source-based predictions. On a cold start the first owner resolves the material, sidecar, four candidate image formats and one winning location. CX shares that texture with the next owner. Both single-publication controls passed the native texture and restoration checks.
+The first cold submission resolves the material, sidecar, four candidate image formats and one winning location. CX shares the result with the second owner. Both control runs matched the expected counts. The baseline comes from `b95de766`. Catalog counts include only the receipt side of each request. Physical reads, uploads and frame times were outside this check.
 
-[VisualWorld._begin](../../../systems/visual_world.gd) starts the runtime and selects attachments. [VisualRuntime.place_models and attach_models](../../../systems/visual_runtime.gd) each publish the same type-1 program. The [presenter](../live_world.gd) forwards 15 model indices per owner each time. The host skips grafts that CX traverses itself. This leaves five and six independent roots. In v0.18.6, `Alloy/Seam/ObjectTex.cs` lines 71–77 and 141–155 walk eligible mesh slots, including the 11 non-rendering robe meshes in each model set. Each actor has 25 such slots including 14 renderable ones.
+[VisualWorld._begin](../../../systems/visual_world.gd) still starts the runtime and selects attachments. [EffectWorld](../../../systems/native_render/effect_world.gd) updates both program activations and signals the [presenter](../live_world.gd) twice. Only a successful first submission during this start can satisfy the initial attachment. A different program, actor profile, presenter, model, key, placement revision, texture or intervening write requires another submission. The receipt expires at selection. Nothing is cached across starts.
 
-When the same override is already present, CX checks whether the resource changed. See `Alloy/Db/TexRegistry.Load.cs` under `SourceChanged` and `LocateFor`, and `Alloy/TexLoad.cs` under `Winner`. Each unchanged slot causes one TXI request, four format probes and one TGA location. Two actors × 25 slots × 6 calls gives 300 extra catalog calls. Only the receipt side of a request is counted. No repeated uploads, physical file reads or frame-time savings are inferred. Independent startup and reattachment callbacks can be necessary in other states. This experiment leaves production behavior intact.
+For each actor the presenter sends 15 model indices once. The host leaves graft traversal to CX. There are five and six independent roots. Thus the pair now requires 30 bridge calls and 11 CX replacements, down from 60 and 22. In v0.18.6, `Alloy/Seam/ObjectTex.cs` lines 71–77 and 141–155 walk 25 eligible mesh slots per actor, including 11 non-rendering robe meshes. When the override is already present, `SourceChanged` and `LocateFor` in `Alloy/Db/TexRegistry.Load.cs` and `Winner` in `Alloy/TexLoad.cs` check the resource again. Each slot needs one TXI request, four format probes and one TGA location. The duplicate cost 2 × 25 × 6 = 300 catalog calls.
 
-Run `py -3.12 ice_lookup.py first.jsonl second.jsonl` in this folder to compare two saved trials. Unexpected order, lost events or a mismatch in any publication's predicted work fails the check.
+The source IDs below identify test actions. Each trace keeps the actual actor and lifetime separately.
+
+- 111 and 121 are the control submissions. 211 and 221 are placement. 212 and 222 must retain their callbacks and issue zero native requests.
+- 311 and 312 restore the appearance between placement and attachment. The second submission must put the ice back.
+- 411 selects the effect again after detachment. This must trigger all 150 source checks for one wizard.
+- 511 and 512 remove and readmit the CX actor while keeping the same gameplay node. Admission replays the texture. Attachment must still reach CX and perform 150 source checks.
+
+Run `py -3.12 ice_lookup.py first.jsonl second.jsonl` in this folder to compare saved trials. Use `--baseline` only for the original six-callback recordings. Unexpected order, lost events or a mismatch in any callback's predicted work fails the check.
 
 ## Optional NWNAnalog Tracy client
 

@@ -639,7 +639,19 @@ func actor_gore_program(effect_id: int,actor_id: int,token: int,type: int,progra
 			var previous:=ActorGoreProgram.deactivate(state,int(program.id))
 			if previous!=0: ActorGoreProgram.activate(state,state.rows[previous],creature)
 		_mark_actor_program_touched(model)
-		world.alloy_program_texture.emit(actor_id,model,not active,state.texture)
+		# Both activations must update the program stack and notify observers.
+		# Only the matching placement and first selection may share a receipt.
+		var start: Variant = entry.get("texture_start")
+		if start != null:
+			if active and start.is_empty():
+				start.program = program
+				start.profile = profile
+			else:
+				entry.erase("texture_start")
+				if not active or not start.has("selecting") or not is_same(start.get("program"), program) \
+						or not is_same(start.get("profile"), profile):
+					start = null
+		world.alloy_program_texture.emit(actor_id,model,not active,state.texture,start)
 		return {"available":true}
 	return {"available":false,"reason":"Unknown actor appearance program"}
 

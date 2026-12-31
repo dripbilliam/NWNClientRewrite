@@ -70,6 +70,7 @@ var _placement_declarations: Dictionary[int, PackedByteArray] = {}
 var _placed: Dictionary[int, int] = {}
 # A withdrawn CX parent can be readmitted with the same node and network ID.
 var placement_revision := 0
+var _texture_write_serial := 0
 # Removing an unrelated parent can force every attached effect to republish.
 # Keep only numbers for tracing. The desired row may already be a replacement
 # when a previous physical owner is released.
@@ -1834,14 +1835,29 @@ func _resume_program_texture(world, id: int, model: Node3D) -> bool:
 	if texture.is_empty(): return true
 	return _publish_program_texture(world, id, model, false, texture)
 
-func _program_texture(id: int, model: Node3D, restore: bool, texture: String) -> void:
+func _program_texture(id: int, model: Node3D, restore: bool, texture: String, start: Variant) -> void:
 	if _owner_id == 0 or not _fault.is_empty(): return
 	var world = instance_from_id(_owner_id)
 	if not is_instance_valid(world) or world.closed or world.retiring or not _admitted(world, id, model): return
-	if owns_actor(id, model) or owns_prop(id, model):
-		_publish_program_texture(world, id, model, restore, texture)
+	if not owns_actor(id, model) and not owns_prop(id, model): return
+	# Receipt lifetime is one synchronous effect start. A new native owner
+	# can reuse the very same gameplay node. Any intervening write, including
+	# restore or readmission, also requires a fresh CX submission.
+	if start != null and start.has("selecting") and start.get("serial") == _texture_write_serial \
+			and start.presenter == get_instance_id() and start.revision == placement_revision \
+			and start.model == model and start.key == world.installed[id] and start.texture == texture:
+		return
+	if not _publish_program_texture(world, id, model, restore, texture): return
+	if start != null and not start.has("selecting"):
+		start.serial = _texture_write_serial
+		start.presenter = get_instance_id()
+		start.revision = placement_revision
+		start.model = model
+		start.key = world.installed[id]
+		start.texture = texture
 
 func _publish_program_texture(world, id: int, model: Node3D, restore: bool, texture: String) -> bool:
+	_texture_write_serial += 1
 	# The original character constructor identifies the primary body
 	# and independent attached objects that receive the same program.
 	# CX traverses linked grafts itself. Only restoration needs each

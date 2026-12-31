@@ -7,22 +7,30 @@ from capture import capture, require
 
 ICE = "vdu_tex_ice"
 # Test-only source labels assigned by ice_lookup_check.gd, never player IDs.
-PASSES = {111: 751, 121: 757, 211: 751, 212: 751, 221: 757, 222: 757}
+GUARDS = [311, 312, 411, 511, 512]
+PASSES = {111: 751, 121: 757, 211: 751, 212: 751, 221: 757, 222: 757, **dict.fromkeys(GUARDS, 751)}
+PATHS = {1: "Single", 2: "Normal", 3: "Intervening restore", 4: "Later reattach", 5: "Readmission"}
 FIELDS = ("publish", "bridge", "replace", "material", "txi", "format", "location")
 
 
-def predict(inputs, phase, cold):
+def predict(inputs, phase, cold, baseline=False):
+    # Both gameplay callbacks survive. Only an uninterrupted initial
+    # attachment can use the successful placement's native submission.
+    if phase in (212, 222) and not baseline:
+        return (1, 0, 0, 0, 0, 0, 0)
     # Each primary input goes through the bridge. CX traverses grafts itself.
     # One cold offer resolves the material and TXI, tests four formats and
     # locates the winning TGA. Already-overridden slots revalidate their
     # source independently. They share the cached negative material result.
-    checks = inputs["visible"] + inputs["hidden"] if phase % 10 == 2 else 0
+    # 312 follows a restore. 512 follows a model readmission which itself
+    # replays the active effect, so the same override is already installed.
+    checks = inputs["visible"] + inputs["hidden"] if phase in (212, 222, 411, 512) else 0
     resolutions = checks + int(cold)
     return (1, inputs["owner"] + inputs["graft"], inputs["owner"],
             int(cold), resolutions, 4 * resolutions, resolutions)
 
 
-def read_trial(path):
+def read_trial(path, baseline=False):
     with capture(path) as (db, info):
         header = info["header"]
         require(header["mode"] == "counters" and info["closed"] and not info["truncated"]
@@ -34,11 +42,13 @@ def read_trial(path):
                 AND entity=? GROUP BY result""", (actor,)))
             require(set(inputs[actor]) == {"owner","graft","visible","hidden"}, f"missing model census for {actor}")
         phases = [row[0] for row in db.execute("SELECT source FROM events WHERE op='fixture.publish' ORDER BY id")]
-        require(phases in ([111,121,211,212,221,222], [211,212,221,222,111,121]), "unexpected publication order")
+        guards = [] if baseline else GUARDS
+        require(phases in ([111,121,211,212,221,222] + guards, [211,212,221,222,111,121] + guards),
+                f"unexpected publication order {phases}")
         rows = []
         for phase in phases:
             actor = PASSES[phase]
-            expected = predict(inputs[actor], phase, phase == phases[0])
+            expected = predict(inputs[actor], phase, phase == phases[0], baseline)
             obs = Counter()
             for e in db.execute("SELECT * FROM events WHERE source=?", (phase,)):
                 op, result, n = e["op"], e["result"], e["count"]
@@ -93,7 +103,7 @@ def report(trials):
             pred, seen = totals.get(key, (0,0))
             totals[key] = pred + sum(expected[3:]), seen + sum(actual[3:])
             passed &= actual == expected
-            cells = [("Single" if branch == 1 else "Normal"), str(actor), str(phase % 10)]
+            cells = [PATHS[branch], str(actor), str(phase % 10)]
             cells += [f"{a} / {b}" for a,b in zip(expected,actual)]
             details.append("| " + " | ".join(cells) + " |")
     for cache in ("Cold", "Warm"):
@@ -104,8 +114,9 @@ def report(trials):
     for actor, slots in census.items():
         out.append(f"- Actor {actor} has {slots['owner']} independent roots and {slots['graft']} grafts. "
                    f"{slots['visible']} renderable and {slots['hidden']} other meshes each receive a diffuse slot check.")
-    out.extend(["", "The first application shares one texture. Each already-bound slot triggers a TXI query, "
-                "four format probes and a location request on the second publication. These are catalog operations. "
+    out.extend(["", "The totals cover only the initial pairs. The first application shares one texture. "
+                "Reapplying it to an already-bound slot triggers a TXI query, four format probes and a "
+                "location request. These are catalog operations. "
                 "They do not establish physical reads, uploads or a frame-time cost.", *details, ""])
     return "\n".join(out), passed
 
@@ -113,9 +124,10 @@ def report(trials):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("traces", nargs=2, type=Path)
+    parser.add_argument("--baseline", action="store_true", help="validate pre-fix captures without reattachment cases")
     args = parser.parse_args()
     try:
-        text, ok = report([read_trial(p) for p in args.traces])
+        text, ok = report([read_trial(p, args.baseline) for p in args.traces])
         print(text)
         if not ok:
             parser.exit(1, "Unexpected work in one or more phases.\n")

@@ -113,12 +113,21 @@ func _begin(entry: Dictionary) -> void:
 	# unstarted state until the owner unblocks. Row 355 still begins.
 	var deferred: bool = entry.privateToken == 0 and not blocked_effect_owners.is_empty() \
 			and _effect_owner_blocked(entry.actor) and (int(runtime.state.visualF8) & 65535) != 355
+	# Only pair placement with the selection immediately following this start.
+	# Detaching geometry leaves the actor's programmed texture in place.
+	var texture_start: bool = not deferred and runtime._ordinary_phase_host_read \
+			and runtime.models.is_empty() and entry.definition.get("alloy_actor_texture", false)
 	if not deferred:
+		if texture_start: entry.texture_start = {}
 		runtime.begin()
-		if not is_same(entries.get(entry.id), entry) or not is_same(entry.runtime, runtime): return
+		if not is_same(entries.get(entry.id), entry) or not is_same(entry.runtime, runtime):
+			if texture_start: entry.erase("texture_start")
+			return
 	stats.started += 1
 	if not deferred:
+		if texture_start and entry.has("texture_start"): entry.texture_start.selecting = true
 		_select_after_transition(entry, runtime)
+		if texture_start: entry.erase("texture_start")
 		if not is_same(entries.get(entry.id), entry) or not is_same(entry.runtime, runtime): return
 	_status(entry, "started")
 

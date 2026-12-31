@@ -23,7 +23,8 @@ $runtime = Get-Content "$root/godot-client/tools/alloy/gui-runtime.json" -Raw | 
 $godot = Join-Path "$root/godot-client" $runtime.relative
 if ((Get-FileHash -LiteralPath $godot).Hash -ne $runtime.sha256) { throw 'Unexpected Godot runtime.' }
 foreach ($relative in $test,'tools/alloy/work_trace_host_check.gd','tools/alloy/program_texture_check.gd',
-         'tools/alloy/live_world.gd','systems/visual_runtime.gd','systems/native_render/effect_world.gd') {
+         'tools/alloy/live_world.gd','systems/visual_runtime.gd','systems/visual_world.gd',
+         'systems/native_render/live_world.gd','systems/native_render/effect_world.gd') {
     $staged = [IO.File]::ReadAllText("$project/$relative").ReplaceLineEndings()
     $source = [IO.File]::ReadAllText("$root/godot-client/$relative").ReplaceLineEndings()
     if ($staged -cne $source) {

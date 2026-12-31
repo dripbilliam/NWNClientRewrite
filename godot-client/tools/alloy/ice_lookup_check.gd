@@ -7,16 +7,25 @@ var _phase := 0
 var _ordinal := 0
 var _open := 0
 
-func _before_publication(id: int, _model: Node3D, restore: bool, name: String) -> void:
+func _before_publication(id: int, _model: Node3D, restore: bool, name: String, _start: Variant) -> void:
 	if not _phase or restore or name != NAME: return
 	_ordinal += 1
 	_open = Recorder.begin("fixture.publish", id, int(_world.desired[id].object.nativeLifetime),
 			_phase + _ordinal, 1, NAME, "ice_lookup_check")
 
-func _after_publication(_id: int, _model: Node3D, _restore: bool, _name: String) -> void:
-	if _open:
-		Recorder.end(_open,"returned")
-		_open = 0
+func _after_publication(id: int, model: Node3D, _restore: bool, _name: String, _start: Variant) -> void:
+	if not _open: return
+	Recorder.end(_open,"returned")
+	_open = 0
+	# Interrupt the real placement before the selector attaches its winner.
+	# Each action invalidates the first submission without changing the node.
+	if _ordinal != 1: return
+	if _phase == 310:
+		_world.alloy_program_texture.emit(id, model, true, "", null)
+		_ok(ClassDB.class_call_static(BACKEND, &"check_program_texture", GENERATION, id, ""))
+	elif _phase == 510:
+		_check(_presenter._remove_actor(id) and _presenter._sync_actors(_world, 0.0), _presenter._fault)
+		_ok(ClassDB.class_call_static(BACKEND, &"check_program_texture", GENERATION, id, NAME))
 
 func _open_pose() -> bool:
 	_world.alloy_program_texture.connect(_before_publication)
@@ -31,7 +40,7 @@ func _pair(control: bool) -> bool:
 		var actor = _world.instances[id]
 		var before: int = actor.get_instance_id()
 		if control:
-			_world.alloy_program_texture.emit(id, actor, false, NAME)
+			_world.alloy_program_texture.emit(id, actor, false, NAME, null)
 			if not _ok(ClassDB.class_call_static(BACKEND, &"check_program_texture", GENERATION, id, NAME)): return false
 		else:
 			if not _event(id, ICE, "A") or not _expect(id, NAME): return false
@@ -40,7 +49,7 @@ func _pair(control: bool) -> bool:
 		_phase = 0
 	for id: int in [TRANSFER_ID, WIZARD_ID]:
 		if control:
-			_world.alloy_program_texture.emit(id, _world.instances[id], true, "")
+			_world.alloy_program_texture.emit(id, _world.instances[id], true, "", null)
 		elif not _event(id, ICE, "D"): return false
 		if not _expect(id): return false
 	return true
@@ -78,11 +87,32 @@ func _read_inputs() -> bool:
 				"Unexpected ice resource type " + str(kind)): return false
 	return true
 
+func _check_reattach() -> bool:
+	for phase in [310, 510]:
+		_phase = phase
+		_ordinal = 0
+		var actor = _world.instances[WIZARD_ID]
+		if not _event(WIZARD_ID, ICE, "A") or not _expect(WIZARD_ID, NAME): return false
+		var entry: Dictionary = _fx.entries[_fx.next_effect]
+		if not _check(_ordinal == 2 and _open == 0 and not entry.has("texture_start")
+				and actor == _world.instances[WIZARD_ID], "Invalid initial attachment"): return false
+		if phase == 310:
+			# A later genuine attachment must recheck the same resource.
+			_phase = 410
+			_ordinal = 0
+			entry.runtime.detach_models()
+			_fx.select_actor(WIZARD_ID)
+			if not _check(_ordinal == 1 and _open == 0, "Missing later attachment"): return false
+			if not _expect(WIZARD_ID, NAME): return false
+		_phase = 0
+		if not _event(WIZARD_ID, ICE, "D") or not _expect(WIZARD_ID): return false
+	return not _failed
+
 func _retained_scenery() -> bool:
 	if not _read_inputs(): return false
 	# No other ice application precedes either cold trial. Start both actors
 	# under the same mounted catalog, then retire the override in reverse.
 	var direct := not OS.get_cmdline_user_args().has("--natural-first")
-	if not _pair(direct) or not _pair(not direct): return false
+	if not _pair(direct) or not _pair(not direct) or not _check_reattach(): return false
 	print("ICE shared pair verified")
 	return true
