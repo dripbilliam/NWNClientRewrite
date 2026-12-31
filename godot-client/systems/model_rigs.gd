@@ -528,6 +528,9 @@ func node_at(id: int,index: int) -> Node3D:
 func alloy_actor_bound(id: int) -> bool:
 	return _actor_events_bound and _alloy_object == id
 
+func gait_binding(id: int) -> int:
+	return _binding_serial if alloy_actor_bound(id) and not _binding_initial_runs and alloy_error.is_empty() else 0
+
 # This consumer already speaks engine world coordinates. No Godot node
 # transform is sampled or changed when the actor belongs to the native DB.
 func alloy_actor_part_pose(id: int, index: int, part: String) -> Array:
@@ -1424,13 +1427,14 @@ func primary_clip_length(id: int, animation: int) -> float:
 	if models.is_empty():
 		return 0.0
 	# Stock gait lengths come from the primary Gob, even with animated equipment.
-	return _model_clip_length(id, 0, models[0], clip_name(id, animation))
+	return _model_clip_length(id, 0, models[0], clip_name(id, animation), "model_rigs.gd:primary_clip_length")
 
-func _model_clip_length(id: int, index: int, model: Dictionary, name: String) -> float:
+func _model_clip_length(id: int, index: int, model: Dictionary, name: String,
+		site := "model_rigs.gd:_model_clip_length") -> float:
 	if not _follows_playback(model):
 		return 0.0
 	if _alloy_generation >= 0 and _alloy_object == id:
-		return maxf(0.0, _alloy_animation(index, name, "model_rigs.gd:_model_clip_length")[1])
+		return maxf(0.0, _alloy_animation(index, name, site)[1])
 	var deferred_clip := _deferred_clip(model, name)
 	if not deferred_clip.is_empty():
 		return maxf(0.001, float(deferred_clip.length))

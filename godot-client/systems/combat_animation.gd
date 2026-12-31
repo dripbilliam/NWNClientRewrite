@@ -249,7 +249,15 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 			if direct and rigs.get_script() == Facade:
 				var target: Variant = rigs.targets.get(id)
 				if is_instance_valid(target) and target.get_script() == Facade.ModelRigs and target.alloy_actor_bound(id):
-					_play_ensured(s, id, gait_animation, speed, loop, false, gait_start, false, false)
+					# The live gait already resolved this following primary on its
+					# current side. Only the direct path has had no intervening
+					# callbacks. Do not reuse a result on a side or owner change.
+					var measured: bool = not gait.is_empty() and gait.get("primary_binding", -1) == target.gait_binding(id) \
+							and target.entities[id].side == int(s.context.get("fieldE0", 0))
+					if measured and Trace.active:
+						Trace.event("animation.clip_reuse", id, int(s.lifetime), -1, -1, str(gait_animation),
+								"combat_animation.gd:base_frame", "primary")
+					_play_ensured(s, id, gait_animation, speed, loop, false, gait_start, false, false, measured)
 					return
 			# CNWCAnimBase::PlayAnimation 0x140966bfa–c01 resolves either
 			# sign of zero to 1. Compare the rate the active body will receive.
@@ -505,7 +513,7 @@ func play(id: int, animation: int, speed: float, loop: bool, restart: bool = tru
 		return false
 	return _play_ensured(s, id, animation, speed, loop, restart, start_time, immediate, queued_base_pose)
 
-func _play_ensured(s: Dictionary, id: int, animation: int, speed: float, loop: bool, restart: bool, start_time: float, immediate: bool, queued_base_pose: bool) -> bool:
+func _play_ensured(s: Dictionary, id: int, animation: int, speed: float, loop: bool, restart: bool, start_time: float, immediate: bool, queued_base_pose: bool, primary_checked := false) -> bool:
 	var side := int(s.context.get("fieldE0", 0))
 	# The ordinary stock base setter substitutes 1.0 for an exact zero rate.
 	# Leave queued one-shots and other playback owners on their own rate rules.
@@ -515,7 +523,7 @@ func _play_ensured(s: Dictionary, id: int, animation: int, speed: float, loop: b
 	if zero_base: speed = 1.0
 	var valid_speed := is_finite(speed) and speed > 0
 	var can_play: bool = valid_speed and (
-		queued_base_pose or rigs.clip_length(id, animation, side) > 0 or
+		queued_base_pose or primary_checked or rigs.clip_length(id, animation, side) > 0 or
 		(rigs.has_method("has_animation_stop_replacement") and rigs.has_animation_stop_replacement(id, animation, side)))
 	if not can_play:
 		if Trace.active: Trace.event("animation.playback", id, int(s.lifetime), -1, -1, str(animation), "combat_animation.gd:_play_ensured", "rejected")

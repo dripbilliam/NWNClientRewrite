@@ -12,11 +12,11 @@ static func request(movement: Dictionary, clip_seconds: Callable, retained_secon
 
 # Same reads in the same order, with one rig reference and object ID for this call.
 # Never retain a clip length, run time, binding or owner between requests.
-static func request_rig(movement: Dictionary, rigs: Object, id: int) -> Dictionary:
-	return _request(movement, Callable(), Callable(), rigs, id)
+static func request_rig(movement: Dictionary, rigs: Object, id: int, binding: int = 0) -> Dictionary:
+	return _request(movement, Callable(), Callable(), rigs, id, binding)
 
 static func _request(movement: Dictionary, clip_seconds: Callable, retained_seconds: Callable,
-		rigs: Variant, id: int) -> Dictionary:
+		rigs: Variant, id: int, binding: int = 0) -> Dictionary:
 	const REQUIRED := ["rate", "script", "factor", "acceleration", "source_animation", "secondary_animation"]
 	if not movement.get("active", false) and not movement.get("finished", false):
 		return {"has_facts": false}
@@ -90,7 +90,12 @@ static func _request(movement: Dictionary, clip_seconds: Callable, retained_seco
 		return {"has_facts": false}
 	# Stock passes zero flags. A zero rate with a missing clip must go through
 	# the existing model admission path, which retains the prior run on failure.
-	return {"has_facts": true, "animation": requested_animation, "speed": speed, "start_seconds": start_seconds, "flags": 0}
+	var result := {"has_facts": true, "animation": requested_animation, "speed": speed, "start_seconds": start_seconds, "flags": 0}
+	# Proof for the immediate base request only. A transition can have read a
+	# second clip or retained time after the primary lookup.
+	if binding > 0 and requested_length > 0.0 and previous_animation < 0:
+		result.primary_binding = binding
+	return result
 
 static func _scaled_stride(movement: Dictionary, source_animation: int, walk_distance: float) -> float:
 	# The path chooses its stride before its final-waypoint reverse branch can

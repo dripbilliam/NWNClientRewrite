@@ -104,6 +104,39 @@ func _lamps() -> bool:
 	lights.receive_area([])
 	return _lamp_step("lamps-clear", 0)
 
+func _roster() -> bool:
+	# Creature 757 at x=15 sees 752 at 12 and 753 at 17. Actor 751
+	# is outside five metres. They share one collected roster each tick.
+	const Targets := preload("res://systems/native_render/creature_look_targets.gd")
+	const SHOW := [true, false]
+	const HIDE := [false, false]
+	var targets := Targets.new()
+	targets.set_roster([{"objectId":SATYR, "isDM":false}, {"objectId":FIXED_ROBE, "isDM":false}])
+	var observer: Dictionary = _world.desired[TRANSFER_ID].object
+	var before: Variant = observer.get("playerState")
+	var present := observer.has("playerState")
+	var valid := true
+	for trial in [
+			["numeric", {SATYR:SHOW, FIXED_ROBE:SHOW}, FIXED_ROBE],
+			["string", {str(SATYR):SHOW, str(FIXED_ROBE):SHOW}, FIXED_ROBE],
+			["shadow", {SATYR:SHOW, FIXED_ROBE:null, str(FIXED_ROBE):SHOW}, SATYR],
+			["unmatched", {SATYR:SHOW}, FIXED_ROBE],
+			["none", {}, Targets.END]]:
+		var token := _stage("look-" + trial[0])
+		observer.playerState = {"visibility":trial[1]}
+		for i in 16:
+			targets.begin_frame()
+			for id in [TRANSFER_ID, WIZARD_ID]:
+				var selected := targets.select(_world, id, {}, _world.motion.objects[id])
+				var expected: int = trial[2] if id == TRANSFER_ID else Targets.END
+				if selected != expected: valid = false
+				Recorder.event("fixture.look", id, -1, -1, -1, str(selected), "publication_count_check", "selected")
+		Recorder.end(token, "checked" if valid else "failed")
+		if not valid: break
+	if present: observer.playerState = before
+	else: observer.erase("playerState")
+	return _check(valid, "Roster target or visibility priority changed")
+
 func _motion_ticks(name: String, seconds: float, ticks := 1) -> bool:
 	var token := _stage(name)
 	for i in ticks:
@@ -198,7 +231,28 @@ func _walk_handoff() -> bool:
 		if not _check(not sample.is_empty() and sample.clip == "walk" and sample.time > last and sample.time < sample.length,
 				"Stale walking handoff " + str([tick, sample.get("clip"), sample.get("time"), sample.get("length")])): return false
 		last = sample.time
-	return true
+	# Follow one already-walking wizard, then move a second wizard on the
+	# neighbouring tile. Leave both other actors stationary as controls.
+	if not _motion_ticks("walk-one", 0.016, 16): return false
+	_movement(3, WIZARD_ID, {"position":[6,5,0], "animation":2, "orientation":[0,1,0],
+			"path":[[6,5,0],[6,9,0]], "walkRate":2000, "runRate":4000})
+	if not _motion_ticks("walk-join", 0.016): return false
+	if not _motion_ticks("walk-two", 0.016, 16): return false
+	for id in [WIZARD_ID, TRANSFER_ID]:
+		var movement: Dictionary = _world.motion.objects[id]
+		if not _check(movement.active and movement.render.y > 5 and movement.render.y < 9
+				and _world.instances[id].rigs.playback_state(id, 0).clip == "walk", "Lost walking owner " + str(id)): return false
+	# A different model side invalidates the primary read, even if both
+	# sides currently resolve the same clip. Use the normal playback setter.
+	var rigs = actor.rigs
+	var side := int(_world.combat.engine.states[TRANSFER_ID].context.get("fieldE0", 0))
+	rigs.set_playback(TRANSFER_ID, 2, 1.0, true, false, side + 1)
+	if not _check(rigs.entities[TRANSFER_ID].side != side and rigs.alloy_error.is_empty(), "Set alternate side"): return false
+	var mismatch := _stage("walk-side", TRANSFER_ID)
+	_world.apply_pose(TRANSFER_ID)
+	var current: bool = rigs.alloy_error.is_empty() and rigs.entities[TRANSFER_ID].side == side
+	Recorder.end(mismatch, "checked" if current else "failed")
+	return _check(current, "Walking side was not restored")
 
 func _retained_scenery() -> bool:
 	# Match the two installed tiles in pose_pixels_check for any footfall
@@ -213,6 +267,6 @@ func _retained_scenery() -> bool:
 	if not _check(_world.surface.ready() and not _fx.footstep_tables_pending(), "Motion surfaces"): return false
 	if not await _bow(): return false
 	if not _shields() or not _beam() or not _lamps() or not _motion_updates(): return false
-	if not _walk_handoff(): return false
+	if not _roster() or not _walk_handoff(): return false
 	print("Publication counts verified")
 	return true

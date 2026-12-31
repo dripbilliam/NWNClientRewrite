@@ -4,6 +4,7 @@ extends RefCounted
 # subsequent 140803f20 resolves HEADTRACK, the Gobs and their named Parts.
 # Coordinates here are NWN XYZ, before display smoothing and axis conversion.
 const LookMath = preload("res://systems/native_render/creature_look_math.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 const END := 0x7f000000
 const KEEP := -1
 const _NEXT := -2
@@ -124,9 +125,14 @@ func select(world, actor: int, state: Dictionary, movement: Dictionary) -> int:
 	# +430. 1406d89c0 searches the entire roster, including DMs. Only
 	# actors absent from that list search for a nearby non-DM player.
 	if _players.is_empty() or _listed.has(actor):
+		if Trace.active:
+			Trace.event("look.roster", actor, -1, -1, -1, "", "creature_look_targets.gd:select",
+					"empty" if _players.is_empty() else "listed")
 		return END
 	if _point_count < 0:
 		_collect_points(world)
+	if Trace.active:
+		Trace.event("look.roster", actor, -1, -1, -1, str(_point_count), "creature_look_targets.gd:select", "search")
 	if _point_count == 0:
 		return END
 	return _nearest_player(world, actor, state, origin, forward)
@@ -178,6 +184,8 @@ func _nearest_speaker(world, actor: int, origin: Vector3, forward: Vector3, spea
 func _collect_points(world) -> void:
 	_point_count = 0
 	for id in _players:
+		if Trace.active:
+			Trace.event("look.point", id, -1, -1, -1, "", "creature_look_targets.gd:_collect_points", "read")
 		var point: Variant = world.motion_target_position(id)
 		if not point is Vector3:
 			continue
@@ -211,6 +219,9 @@ func _nearest_player(world, actor: int, state: Dictionary, origin: Vector3, forw
 	for index in _point_count:
 		# The five-metre limit is strict. Ties keep the earlier roster entry.
 		# Only a closer point can change the selection and needs visibility.
+		if Trace.active:
+			Trace.event("look.distance", actor, -1, -1, -1, str(_point_ids[index]),
+					"creature_look_targets.gd:_nearest_player", "tested")
 		var length := origin.distance_to(_points[index])
 		if not (length < distance):
 			continue
@@ -218,10 +229,22 @@ func _nearest_player(world, actor: int, state: Dictionary, origin: Vector3, forw
 			if not has_records and not has_controlled:
 				continue
 			var id := _point_ids[index]
-			if has_records and (records.has(id) or records.has(str(id))):
-				if not _visible(records.get(id, records.get(str(id)))):
-					continue
-			elif id == controlled and has_controlled and not _visible(flags):
+			var recorded := false
+			if has_records:
+				# An explicit null is a hidden record. This selector cannot be
+				# a wire value, so only a missing key can try another source.
+				if Trace.active:
+					Trace.event("look.visibility", actor, -1, -1, -1, str(id),
+							"creature_look_targets.gd:_nearest_player", "number")
+				var record: Variant = records.get(id, self)
+				if is_same(record, self):
+					if Trace.active:
+						Trace.event("look.visibility", actor, -1, -1, -1, str(id),
+								"creature_look_targets.gd:_nearest_player", "string")
+					record = records.get(str(id), self)
+				recorded = not is_same(record, self)
+				if recorded and not _visible(record): continue
+			if not recorded and id == controlled and has_controlled and not _visible(flags):
 				continue
 		distance = length
 		best = index

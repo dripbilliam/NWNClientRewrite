@@ -1455,13 +1455,27 @@ func _trace_motion_input(id: int, movement: Dictionary, appearance: int, animati
 	var trace := Trace.begin("motion.input", id, -1, -1, -1, "", "live_world.gd:_trace_motion_input")
 	var previous: Variant = _trace_motion.get(id)
 	var desired: Vector3 = movement.position
-	var fields := var_to_bytes([appearance, animation, movement.walkRate, movement.runRate,
-			movement.path.size(), movement.script, movement.newPath, movement.factor,
-			movement.acceleration, desired.x, desired.y, movement.correction])
+	const LABELS := ["appearance", "animation", "walk_rate", "run_rate", "waypoints", "driving",
+			"server_path", "special_walk", "speed_factor", "desired_x", "desired_y", "correction_ms"]
+	var inputs := [appearance, animation, movement.walkRate, movement.runRate, movement.path.size(),
+			movement.script, movement.newPath, movement.factor, movement.acceleration,
+			desired.x, desired.y, movement.correction]
+	var fields := var_to_bytes(inputs)
 	var change := "first"
 	if previous != null:
 		change = "changed" if previous[0] != fields else ("identical" if previous[1] == step_ms else "step-only")
-	_trace_motion[id] = [fields, step_ms]
+		if previous[1] != step_ms:
+			Trace.event("motion.field", id, -1, -1, -1, "step_ms", "live_world.gd:_trace_motion_input", "changed")
+		if change == "changed":
+			# The capture contains field names only. Keep signed zero changes
+			# distinct even though ordinary scalar equality collapses them.
+			var prior: Array = previous[2]
+			for index in LABELS.size():
+				var value: Variant = inputs[index]
+				if is_same(prior[index], value) and (not value is float or value != 0.0
+						or var_to_bytes(prior[index]) == var_to_bytes(value)): continue
+				Trace.event("motion.field", id, -1, -1, -1, LABELS[index], "live_world.gd:_trace_motion_input", "changed")
+	_trace_motion[id] = [fields, step_ms, inputs]
 	Trace.end(trace, change)
 
 const FreeBindings = preload("res://systems/native_key_bindings.gd")

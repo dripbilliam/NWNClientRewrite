@@ -132,6 +132,32 @@ The 38 stationary steps each have four bodies and two robes. The fixture predict
 
 The [frame cost report](../godot-client/tools/alloy/work_trace/README.md#frame-costs) separates frame-owner and other thread work and tracks 13 world stages. Offline tests verify attribution and missing-data handling. The installed functional checks ran headless with no live timing while a user game was open. These results establish call reductions only. The live cost of repeated motion and the impact on frame pacing remain unmeasured.
 
+### December 31 walking and visibility counts
+
+The [expanded check](../godot-client/tools/alloy/work_trace/README.md#effect-and-lighting-counts) now covers 52 stages. It compared the NWNAnalog behavior at `359b5f12` with the updated scripts using the same markers, installed v0.18.6 content and windowless native host. Both versions passed their own expectations and failed the other's.
+
+| Controlled event | Work counted | Before | Expected | Observed |
+| --- | --- | ---: | ---: | ---: |
+| One wizard walking for 16 ticks | Walking body clip queries | 32 | 16 | 16 |
+| Second wizard joins for one tick | Walking body clip queries | 4 | 3 | 3 |
+| Two wizards walking for 16 ticks | Walking body clip queries | 64 | 32 | 32 |
+| All three stages with robes and two controls | All native animation queries | 216 | 167 | 167 |
+| Same stages | Playback requests / callbacks | 166 / 176 | 166 / 176 | 166 / 176 |
+| Alternate model side, same clip | Body / robe queries | 2 / 1 | 2 / 1 | 2 / 1 |
+| Visibility with numeric keys | Dictionary reads | 96 | 32 | 32 |
+| Visibility with string keys | Dictionary reads | 128 | 64 | 64 |
+| Explicit numeric null over visible string | Dictionary reads | 96 | 32 | 32 |
+| One unmatched candidate | Dictionary reads | 80 | 48 | 48 |
+| No visibility table or flags | Dictionary reads | 0 | 0 | 0 |
+
+CX `DbAnim.GetAnimation` still resolves the primary length. The immediate base request can use that positive result on a repeated gait with the same active binding and model side. No length survives the request. The first transition, a side change, custom providers and independent robe playback retain separate checks. Both runs kept 33 scene advances, 132 motion submissions, 66 pose submissions and four primary footstep calls. The four corresponding robe arrivals stayed on the followers.
+
+`motion.field` identifies each changed input. In the earlier 51-sync fixture the step changed 88 times, including 87 step-only changes and one concurrent correction. The first turn changed the animation once while all four turn ticks moved the pose. All 109 identical motion submissions remain. The earlier motion path averaged 0.154 ms per frame in instrumented walks. Any production comparison needs a live cost check. The detailed field comparison runs only during tracing.
+
+For each visibility case, two observers share two positions across 16 updates. One is out of range. Numeric keys take precedence even when null. A missing numeric key permits one text lookup. The 160 selections, 160 position reads and 320 distance checks were unchanged. The visibility table is optional and these cases do not estimate its frequency in live play. CX retains head movement and fade.
+
+The existing actor checks passed, including 972 gait requests, 80 provider comparisons, 132 playback rows, 13 target cases, native movement, equipment and footfalls. These tests establish functional counts. No live performance comparison ran while the user's game was open.
+
 ### December 31 actor worker scaling
 
 The live client already uses the C++ movement kernel. I tested a private

@@ -1,4 +1,4 @@
-"""Check per-owner CX calls for controlled effect and light changes."""
+"""Check per-owner CX calls for controlled actor, effect and light changes."""
 import argparse
 from collections import Counter
 from pathlib import Path
@@ -78,7 +78,7 @@ def bow_predictions():
     return result
 
 
-def motion_predictions():
+def motion_predictions(with_fields):
     # Actor 751 turns, then corrects its position. 757 is readmitted under
     # the same gameplay ID. The two other actors remain stationary.
     result = {}
@@ -101,6 +101,17 @@ def motion_predictions():
             counts["motion.input", actor, "changed"] = changed
             counts["motion.input", actor, "step-only"] = step_only
             counts["motion.input", actor, "identical"] = steps - first - changed - step_only
+            if with_fields:
+                # The shorter step also lands during the first wizard's correction.
+                if phase in ("prime", "fractional", "resume", "quantum"):
+                    counts["motion.field", actor + "/step_ms", "changed"] = 19 if phase == "fractional" else 1
+                if actor == "751":
+                    if phase == "turn":
+                        counts["motion.field", "751/animation", "changed"] = 1
+                    if phase == "correct":
+                        counts["motion.field", "751/desired_x", "changed"] = 1
+                    if phase in ("correct", "quantum", "quantum-repeat"):
+                        counts["motion.field", "751/correction_ms", "changed"] = steps
             if phase in ("steady", "fractional"):
                 # Each wizard has a separate robe playback owner.
                 pieces = {"751": (0, 11), "757": (0, 10)}.get(actor, (0,))
@@ -112,9 +123,126 @@ def motion_predictions():
                     site = "_auxiliary_clip" if piece else "_model_clip_length"
                     counts["animation.times", key + ":pause1", site] = steps
         result["motion-" + phase] = +counts
+    return result
+
+
+def swap_predictions():
+    result = {}
     for tick in range(4):
         result[f"swap-{tick}"] = Counter({("bridge.animation_times", "757", "returned"): 1,
                                          ("animation.times", "757/0:walk", "playback_state"): 1})
+    return result
+
+
+def look_predictions(previous):
+    # Two observers share roster positions. Only 757 is within five metres.
+    # Candidate 753 is closer, but null blocks the visible text record.
+    end = str(0x7f000000)
+    result = {}
+    for name in ("numeric", "string", "shadow", "unmatched", "none"):
+        counts = Counter()
+        selected = {"shadow": "752", "none": end}.get(name, "753")
+        for actor in ("751", "757"):
+            counts["look.roster", actor + "/2", "search"] = 16
+            counts["fixture.look", actor + "/" + (selected if actor == "757" else end), "selected"] = 16
+        for candidate in ("752", "753"):
+            counts["look.point", candidate, "read"] = 16
+            for actor in ("751", "757"):
+                counts["look.distance", actor + "/" + candidate, "tested"] = 16
+            if name == "none":
+                continue
+            missing = name == "unmatched" and candidate == "753"
+            key = "757/" + candidate
+            counts["look.visibility", key, "number"] = 32 if previous and not missing else 16
+            if previous or missing or name == "string":
+                counts["look.visibility", key, "string"] = 32 if previous and name == "string" else 16
+        result["look-" + name] = counts
+    return result
+
+
+def walk_predictions(before_walk):
+    result = {}
+    for phase, steps in (("one", 16), ("join", 1), ("two", 16)):
+        counts = Counter({("bridge.advance_world_scene", "", "returned"): steps})
+        for actor, robe in (("751", 11), ("752", 0), ("753", 0), ("757", 10)):
+            # 751 is still correcting position in the first window. Both
+            # wizards publish poses, even before the second walk begins.
+            correcting = actor == "751" and phase == "one"
+            joining = actor == "751" and phase == "join"
+            counts["motion.update", actor, "changed" if robe else "unchanged"] = steps
+            counts["motion.input", actor, "changed" if robe else "identical"] = steps
+            counts["motion.publish", actor, "submitted"] = steps
+            counts["bridge.actor_motion", actor, "returned"] = steps
+            counts["pose.apply", actor, "changed" if robe else "skipped"] = steps
+            counts["pose.publish", actor, "submitted" if robe else "skipped"] = steps
+            if robe:
+                counts["bridge.actor_pose", actor, "returned"] = steps
+                if not correcting:
+                    counts["motion.field", actor + "/desired_y", "changed"] = steps
+                    # 757 reaches constant speed seven steps before the end.
+                    counts["motion.field", actor + "/speed_factor", "changed"] = steps - (7 if actor == "757" and phase == "two" else 0)
+            if actor == "751":
+                counts["motion.field", "751/correction_ms", "changed"] = 6 if phase == "two" else steps
+                if joining:
+                    counts["motion.field", "751/animation", "changed"] = 1
+                    counts["motion.field", "751/waypoints", "changed"] = 1
+
+            # Both models report each footstep. Only the primary consumes it.
+            feet = 2 if correcting or (actor == "757" and phase == "two") else 0
+            pieces = (0, robe) if robe else (0,)
+            requests = 0 if correcting else steps * len(pieces)
+            counts["bridge.callback.animation", actor, "accepted"] = requests + (feet + int(joining)) * len(pieces)
+            if feet:
+                counts["animation.callback", actor + "/0:snd_footstep", "consumed"] = feet
+                counts["bridge.actor_footstep", actor, "returned"] = feet
+            clip = "walk" if robe else "pause1"
+            for piece in pieces:
+                key = f"{actor}/{piece}:"
+                role = "follower" if piece else "primary"
+                if feet:
+                    counts["animation.arrival", key + "snd_footstep", role] = feet
+                if joining:
+                    counts["animation.arrival", key + "donepauseturn", role] = 1
+                if not correcting:
+                    counts["animation.arrival", key + "start" + clip, role] = steps
+                    counts["animation.request", key + clip, "submitted"] = steps
+            if correcting:
+                continue
+            counts["bridge.request_animation", actor + "/" + clip, "returned"] = requests
+            # The gait read can serve an existing walk, but not a clip change.
+            reuse = robe and not joining and not before_walk
+            counts["bridge.animation_times", actor, "returned"] = requests + (steps if robe and not reuse else 0)
+            if robe:
+                counts["animation.gait", actor + "/2", "read"] = steps
+                counts["animation.times", actor + "/0:walk", "primary_clip_length"] = steps
+                counts["animation.times", f"{actor}/{robe}:walk", "_auxiliary_clip"] = steps
+            if reuse:
+                counts["animation.clip_reuse", actor + "/2", "primary"] = steps
+            else:
+                counts["animation.times", actor + "/0:" + clip, "_model_clip_length"] = steps
+            # 757 settles at a constant rate for the last seven ticks.
+            repeats = 7 if actor == "757" and phase == "two" else 0
+            playback = ("2:clip" if joining else "2:rate") if robe else "0:repeat"
+            counts["animation.playback", actor + "/" + playback, "applied"] = steps - repeats
+            if repeats:
+                counts["animation.playback", actor + "/2:repeat", "applied"] = repeats
+        result["walk-" + phase] = counts
+    # A separate pose evaluation on a different side must always revalidate.
+    result["walk-side"] = Counter({
+        ("pose.apply", "757", "unchanged"): 1,
+        ("animation.gait", "757/2", "read"): 1,
+        ("animation.times", "757/0:walk", "primary_clip_length"): 1,
+        ("animation.times", "757/0:walk", "_model_clip_length"): 1,
+        ("animation.times", "757/10:walk", "_auxiliary_clip"): 1,
+        ("bridge.animation_times", "757", "returned"): 3,
+        ("animation.playback", "757/2:repeat", "applied"): 1,
+        ("animation.request", "757/0:walk", "submitted"): 1,
+        ("animation.request", "757/10:walk", "submitted"): 1,
+        ("bridge.request_animation", "757/walk", "returned"): 2,
+        ("animation.arrival", "757/0:startwalk", "primary"): 1,
+        ("animation.arrival", "757/10:startwalk", "follower"): 1,
+        ("bridge.callback.animation", "757", "accepted"): 2,
+    })
     return result
 
 
@@ -122,13 +250,21 @@ def extra_counts(db, name, label):
     if name.startswith("bow-"):
         ops = ("fixture.bow.tick", "projectile.prefetch", "effect.hint", "resource.model.prefetch", "bridge.effect_prefetch")
     elif name.startswith("motion-"):
-        ops = ("motion.input", "motion.publish", "bridge.actor_motion", "bridge.actor_pose",
+        ops = ("motion.input", "motion.field", "motion.publish", "bridge.actor_motion", "bridge.actor_pose",
                "bridge.actor_wind", "bridge.advance_world_scene")
         if name in ("motion-steady", "motion-fractional"):
             ops += ("animation.arrival", "animation.times", "bridge.animation_times",
                     "bridge.request_animation", "bridge.callback.animation")
     elif name.startswith("swap-"):
         ops = ("animation.times", "bridge.animation_times")
+    elif name.startswith("look-"):
+        ops = ("look.roster", "look.point", "look.distance", "look.visibility", "fixture.look")
+    elif name.startswith("walk-"):
+        ops = ("motion.update", "motion.input", "motion.field", "motion.publish", "pose.apply", "pose.publish",
+               "bridge.actor_motion", "bridge.actor_pose", "bridge.actor_wind", "bridge.advance_world_scene",
+               "animation.times", "animation.clip_reuse", "animation.gait", "animation.playback",
+               "animation.request", "animation.arrival", "animation.callback", "bridge.actor_footstep",
+               "bridge.animation_times", "bridge.request_animation", "bridge.callback.animation")
     else:
         return Counter()
     counts = Counter()
@@ -141,7 +277,13 @@ def extra_counts(db, name, label):
             key = resource
         elif op == "bridge.advance_world_scene":
             key = ""
-        elif op in ("animation.times", "animation.arrival"):
+        elif op in ("animation.request", "animation.callback"):
+            # Ignore the session-local model handle, retain the slot and clip/event.
+            key += "/" + resource.partition(":")[2]
+        elif op in ("look.roster", "look.distance", "look.visibility", "fixture.look", "motion.field"):
+            key += "/" + resource
+        elif op in ("animation.times", "animation.arrival", "animation.clip_reuse", "animation.gait",
+                    "animation.playback") or (op == "bridge.request_animation" and name.startswith("walk-")):
             key += "/" + resource
             if op == "animation.times" and result == "read":
                 result = site.rsplit(":", 1)[-1]
@@ -180,14 +322,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("effects", type=Path)
     parser.add_argument("lights", type=Path)
-    parser.add_argument("--baseline", action="store_true", help="check 136ac38a with lamp and rig counters")
-    parser.add_argument("--original", action="store_true", help="check 88596083 before the motion and bow fixtures")
+    version = parser.add_mutually_exclusive_group()
+    version.add_argument("--baseline", action="store_true", help="check 136ac38a with lamp and rig counters")
+    version.add_argument("--original", action="store_true", help="check 88596083 before the motion and bow fixtures")
+    version.add_argument("--before-expansion", action="store_true", help="check the 43 updates at 359b5f12")
+    version.add_argument("--before-walk", action="store_true", help="check the expanded fixture before clip and visibility changes")
     args = parser.parse_args()
     print("| Controlled update | Verified calls |\n| --- | --- |")
     try:
         effects, lights = predictions(args.baseline)
         if not args.baseline and not args.original:
-            effects = {**bow_predictions(), **effects, **motion_predictions()}
+            effects = {**bow_predictions(), **effects, **motion_predictions(not args.before_expansion)}
+            if not args.before_expansion:
+                effects.update(look_predictions(args.before_walk))
+            effects.update(swap_predictions())
+            if not args.before_expansion:
+                effects.update(walk_predictions(args.before_walk))
         verify(args.effects, effects)
         verify(args.lights, lights)
     except (OSError, ValueError) as exc:

@@ -1848,7 +1848,9 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			var measured: Dictionary
 			var gait_trace := Trace.begin("animation.gait", id, -1, -1, -1, str(code), "live_world.gd:apply_pose") if trace else 0
 			if rigs is ActorRigs:
-				measured = StockGaitPresentation.request_rig(movement, rigs, id)
+				const Presenter := preload("res://systems/native_render/combat_presentation.gd")
+				var binding: int = rigs.gait_binding(id) if rigs.get_script() == ActorRigs and combat.get_script() == Presenter else 0
+				measured = StockGaitPresentation.request_rig(movement, rigs, id, binding)
 			else:
 				measured = StockGaitPresentation.request(movement,
 					func(animation: int) -> float: return rigs.primary_clip_length(id, animation),
