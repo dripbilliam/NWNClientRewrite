@@ -43,7 +43,7 @@ static func _place(world: World, point: Vector3) -> void:
 func _setup(retain: bool):
 	return duration_fixture(root, retain, _publish)
 
-static func duration_fixture(tree_root: Node, retain: bool, publish: Callable):
+static func duration_fixture(tree_root: Node, retain: bool, publish: Callable, default_entries := true):
 	var world := World.new()
 	tree_root.add_child(world)
 	_place(world, Vector3.ZERO)
@@ -69,7 +69,8 @@ static func duration_fixture(tree_root: Node, retain: bool, publish: Callable):
 			"progfx":{"orderedRows":[{"Type":"6", "param1":"0.3", "param2":"0.5", "param3":"1",
 					"param4":"1", "param5":"0.2", "param6":"0.1", "param7":"317"}]},
 			"appearance":{"orderedRows":[{"SIZECATEGORY":"3", "Targetable":"1"}]}}
-	for visual in 4: fx.reserve(1, 1, {"visualId":visual, "sourceId":0x7f000000}, false)
+	if default_entries:
+		for visual in 4: fx.reserve(1, 1, {"visualId":visual, "sourceId":0x7f000000}, false)
 	return fx
 
 func _publish(id: int, pivot: Node3D, _color: Variant, world: World) -> bool:

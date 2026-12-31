@@ -31,7 +31,11 @@ $scripts = @($test,'tools/alloy/work_trace_host_check.gd','tools/alloy/program_t
          'systems/native_render/effect_model.gd','systems/native_render/placeable_lights.gd')
 if ($WindowAreas) {
     $areas = (Resolve-Path -LiteralPath $WindowAreas).Path
-    $cases += 'publication_count_check','light_publication_check'
+    $cases += 'publication_count_check','light_publication_check','crowd_count_check'
+    $scripts += 'tools/alloy/crowd_count_check.gd','tools/alloy/effect_owner_count_check.gd'
+    $scripts += 'tools/alloy/effect_part_count_check.gd','tools/alloy/alpha_owner_count_check.gd'
+    $scripts += 'systems/native_data/visual_definition.gd','systems/native_render/actor_instance.gd'
+    $scripts += 'systems/native_render/actor_alpha/actor-alpha-owner.gd','systems/native_render/effect_audio.gd'
     $scripts += 'tools/alloy/publication_count_check.gd','tools/alloy/light_publication_check.gd','tools/alloy/blind_lights_check.gd'
     $scripts += 'tools/alloy/retained_duration_check.gd','tools/alloy/bound_alpha_check.gd'
     $scripts += 'systems/visual_clock.gd','systems/visual_phases.gd'
@@ -58,6 +62,9 @@ $traces = foreach ($order in $cases) {
     if ($order -eq 'publication_count_check') {
         $script = "tools/alloy/$order.gd"
         $marker = 'Publication counts verified'
+    } elseif ($order -eq 'crowd_count_check') {
+        $script = "tools/alloy/$order.gd"
+        $marker = 'Crowd counts verified'
     } elseif ($order -eq 'light_publication_check') {
         $script = "tools/alloy/$order.gd"
         $marker = 'Light publication counts verified'
@@ -103,6 +110,6 @@ $traces = foreach ($order in $cases) {
 & py -3.12 -B "$PSScriptRoot/ice_lookup.py" $traces[0] $traces[1]
 if ($LASTEXITCODE) { throw 'Ice lookup validation failed.' }
 if ($WindowAreas) {
-    & py -3.12 -B "$PSScriptRoot/publication_counts.py" $traces[2] $traces[3]
+    & py -3.12 -B "$PSScriptRoot/publication_counts.py" $traces[2] $traces[3] $traces[4]
     if ($LASTEXITCODE) { throw 'Effect or lighting count validation failed.' }
 }

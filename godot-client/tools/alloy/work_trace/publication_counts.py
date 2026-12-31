@@ -427,8 +427,110 @@ def program_predictions(effects, control):
         effects[name] = counts
 
 
+def rig_predictions(effects, control):
+    def reads(name, actor, dispatch, length, primary):
+        # The old nested clip_name call repeated both has and the subscript.
+        for site, calls, probes in (("dispatch", dispatch, 4), ("length", length, 4), ("primary", primary, 3)):
+            if calls:
+                effects[name]["animation.rig_read", actor + "/" + site, "read"] = calls * (probes if control else 1)
+
+    for actor in ("751", "752", "753", "757"):
+        walker = actor in ("751", "757")
+        for phase in ("prime", "steady", "fractional", "resume", "turn", "correct", "quantum", "quantum-repeat"):
+            name = "motion-" + phase
+            ticks = effects[name]["bridge.actor_motion", actor, "returned"]
+            if actor == "751" and phase == "turn":
+                # Turn preparation reads the length once before dispatch.
+                reads(name, actor, 2, 3, 0)
+            elif actor != "751" or phase not in ("correct", "quantum", "quantum-repeat"):
+                reads(name, actor, ticks, ticks, 0)
+        for phase, ticks in (("one", 16), ("join", 1), ("two", 16)):
+            if phase == "one" and actor == "751":
+                continue  # correction is still in progress
+            joining = actor == "751" and phase == "join"
+            reads("walk-" + phase, actor, ticks, ticks if joining or not walker else 0, ticks if walker else 0)
+        for phase, ticks in (("prime", 1), ("stable", 16), ("quiet", 1)):
+            reads("delta-" + phase, actor, ticks, 0 if walker else ticks, ticks if walker else 0)
+        if walker:
+            for phase in ("listener", "detached"):
+                reads("callback-" + phase, actor, 1, 0, 1)
+    reads("walk-side", "757", 1, 1, 1)
+
+
+def crowd_predictions(control):
+    expected = {}
+    actors = 48
+    for phase, ticks in (("bound", 16), ("alias", 4), ("queued", 4), ("replace", 3), ("restored", 4)):
+        counts = Counter()
+        if control or phase == "replace":
+            counts["effect.order", str(actors * 3), "built"] = ticks if control else 1
+        if phase == "replace":
+            # The three new IDs replace the previous three at the same size.
+            # They enter in two batches and must each take one first step.
+            for i, visual in enumerate((0, 1, 3)):
+                counts["effect.advance", f"1/fx:{145+i}:v:{visual}", "applied"] = 1
+        else:
+            queued = phase == "queued"
+            if queued:
+                counts["effect.owner", "71/desired", "read"] = ticks
+            for actor in range(1, actors + 1):
+                prefix = f"{actor}/"
+                counts["effect.owner", prefix + "desired", "read"] = ticks * (2 if control or queued else 1)
+                counts["effect.owner", prefix + "nativeLifetime", "read"] = ticks * (3 if control else 2 if queued else 1)
+                # One check in the record walk, then another on the lead
+                # clock. Never borrow a record check across a callback.
+                counts["effect.input", prefix + "clientKnownLifetime", "read"] = ticks * 2
+                if control or (phase != "bound" and actor % 2 == 0):
+                    counts["effect.input", prefix + "disclosureLifetime", "read"] = ticks * 2
+                base = 145 if phase == "restored" and actor == 1 else (actor - 1) * 3 + 1
+                for index, visual in enumerate((0, 1, 3)):
+                    op = "effect.duration" if index == 0 else "effect.passive"
+                    counts[op, prefix + f"fx:{base+index}:v:{visual}", "applied"] = ticks
+        expected["crowd-" + phase] = counts
+
+    for phase, n in (("self", 8), ("pair", 8), ("names", 1), ("members", 1), ("mutable", 4), ("rebind", 1)):
+        source = "762" if phase == "pair" else "761"
+        counts = Counter({("fixture.parts", "761/" + source, "prepared"): n})
+        if control or phase == "mutable":
+            for actor in ("761", source):
+                counts["effect.part_list", actor + "/0", "copied"] += n
+        else:
+            for actor in {"761", source}:
+                counts["effect.part_list", actor + "/0", "indexed"] = n
+        if control and phase == "pair":
+            for actor in ("761", "762"):
+                counts["rig.part_index", actor + "/0", "built"] = 1
+        elif not control and phase != "mutable":
+            counts["rig.part_index", source + "/0", "built"] = 1
+        expected["parts-" + phase] = counts
+
+    active = "1/fx:3:v:2"
+    for phase, calls in (("owner", 32), ("nested", 2), ("first-touch", 1), ("custom-layer", 1),
+                         ("changed", 2), ("custom", 2)):
+        writes = calls - int(phase == "custom")
+        counts = Counter({("effect.alpha_write", active, "accepted"): writes})
+        if control or phase not in ("owner", "nested"):
+            counts["effect.alpha_indices", active, "selected"] = calls
+            counts["effect.alpha_recheck", active + ":before", "current"] = writes
+        if phase in ("changed", "custom"):
+            counts["effect.alpha_recheck", active + ":after", "current"] = 1
+            when = "before" if phase == "custom" else "after"
+            counts["effect.alpha_recheck", active + ":" + when, "changed"] = 1
+        expected["alpha-" + phase] = counts
+    return expected
+
+
 def extra_counts(db, name, label, actor_checks):
-    if name in PROGRAM_STAGES:
+    if name == "crowd-replace":
+        ops = ("effect.order", "effect.advance")
+    elif name.startswith("crowd-"):
+        ops = ("effect.order", "effect.owner", "effect.input", "effect.duration", "effect.passive",
+               "effect.advance", "effect.release", "effect.start")
+    elif name.startswith("parts-"):
+        ops = ("effect.part_list", "rig.part_index", "fixture.parts")
+    elif name.startswith("alpha-") and name not in PROGRAM_STAGES:
+        ops = ("effect.alpha_indices", "effect.alpha_recheck", "effect.alpha_write", "effect.alpha_word")
+    elif name in PROGRAM_STAGES:
         ops = ("effect.duration", "effect.passive", "effect.alpha_word", "effect.alpha_write",
                "effect.color_write", "effect.advance", "effect.start", "effect.release")
     elif name.startswith("bow-"):
@@ -463,6 +565,8 @@ def extra_counts(db, name, label, actor_checks):
                "bridge.animation_times", "bridge.request_animation", "bridge.callback.animation")
     else:
         return Counter()
+    if name.startswith(("walk-", "motion-", "delta-", "callback-")):
+        ops += ("animation.rig_read",)
     if actor_checks and name in ("walk-two", "delta-stable"):
         ops += POSE_OPS
         if name == "walk-two":
@@ -473,7 +577,9 @@ def extra_counts(db, name, label, actor_checks):
         if op not in ops:
             continue
         key = str(entity)
-        if name in PROGRAM_STAGES:
+        if op == "effect.order":
+            key = resource
+        elif name in PROGRAM_STAGES or name.startswith(("parts-", "crowd-", "alpha-")) or op == "animation.rig_read":
             key += "/" + resource
         elif op in ("effect.hint", "resource.model.prefetch"):
             key = resource
@@ -526,6 +632,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("effects", type=Path)
     parser.add_argument("lights", type=Path)
+    parser.add_argument("crowd", type=Path, nargs="?", help="separate crowded owner and rig capture")
     version = parser.add_mutually_exclusive_group()
     version.add_argument("--baseline", action="store_true", help="check 136ac38a with lamp and rig counters")
     version.add_argument("--original", action="store_true", help="check 88596083 before the motion and bow fixtures")
@@ -537,6 +644,8 @@ def main():
     version.add_argument("--before-poses", action="store_true", help="check the 61 updates at 6fbf3018")
     version.add_argument("--before-effects", action="store_true", help="check the 71 updates at 0a3ab797")
     version.add_argument("--effect-control", action="store_true", help="check the instrumented shield and program control")
+    version.add_argument("--before-crowd", action="store_true", help="check the 77 updates at a381981d")
+    version.add_argument("--crowd-control", action="store_true", help="check the instrumented 94-stage control")
     args = parser.parse_args()
     print("| Controlled update | Verified calls |\n| --- | --- |")
     try:
@@ -557,8 +666,14 @@ def main():
                         actor_predictions(effects, args.before_actors)
         if effect_checks:
             program_predictions(effects, args.effect_control)
+        crowd_checks = effect_checks and not (args.before_effects or args.effect_control or args.before_crowd)
+        require(crowd_checks == bool(args.crowd), "Supply the third capture for the current suite or select a historical version")
+        if crowd_checks:
+            rig_predictions(effects, args.crowd_control)
         verify(args.effects, effects)
         verify(args.lights, lights)
+        if crowd_checks:
+            verify(args.crowd, crowd_predictions(args.crowd_control))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

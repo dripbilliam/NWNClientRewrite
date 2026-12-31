@@ -8,6 +8,10 @@ const SelectionTiming=preload("res://systems/native_render/frame_profile.gd")
 const Trace := preload("res://tools/alloy/work_trace.gd")
 var client
 var entries: Dictionary = {}
+# Only membership and insertion order are retained. Every ID is resolved
+# against the live dictionary, including after a reentrant effect callback.
+var _effect_order: Array = []
+var _order_dirty := true
 var actor_effects: Dictionary = {}
 # Validated against original selection/lifetime traces and repeated full-scene
 # localhost measurements. Roll back only candidate lookup with "scan".
@@ -67,6 +71,7 @@ func receive(message: Dictionary) -> void:
 			if entries.has(id):
 				return
 			entries[id] = {"id": id, "actor": int(message.actorId), "privateToken":int(message.get("privateToken",0)), "areaVisual":bool(message.get("areaVisual",false)), "visual": int(message.visualId), "transient": bool(message.transient), "runtime": null, "definition": {}, "removed": false, "binding": null, "signature": ""}
+			_order_dirty = true
 			if indexed_membership: _index_effect(entries[id])
 			stats.reserved += 1
 		"visual-remove":
@@ -375,7 +380,16 @@ func _process(delta: float) -> void:
 	var suppressed := false
 	for pass_index in STOCK_ORDER if type_scoped else PRESENTER_ORDER:
 		if entries.is_empty(): break
-		var ids := entries.keys()
+		var ids: Array
+		if type_scoped and not _order_dirty and _effect_order.size() == entries.size():
+			ids = _effect_order
+		else:
+			ids = entries.keys()
+			if Trace.active: Trace.event("effect.order", -1, -1, -1, -1, str(ids.size()), "visual_world.gd:_process", "built")
+			if type_scoped:
+				# Replace, never mutate the snapshot used by an outer walk.
+				_effect_order = ids
+				_order_dirty = false
 		var cursor := 0
 		while cursor < ids.size():
 			var id: int = ids[cursor]
@@ -553,6 +567,7 @@ func _forget(id: int, reason: String) -> void:
 	var entry: Dictionary = entries[id]
 	if indexed_membership: _unindex_effect(entry)
 	entries.erase(id)
+	_order_dirty = true
 	if entry.runtime != null: entry.runtime.close()
 	if reason == "retired": stats.retired += 1
 	if not closed: client.command({"kind": "visual-status", "effectId": id, "stage": reason, "visualId": entry.visual})

@@ -317,7 +317,11 @@ func event_batch_snapshot() -> Dictionary:
 	result.merge({"rows":event_batch_rows,"empty_models":event_empty_models,"interval_models":event_interval_models,"retained_batches":_event_batches.size()})
 	return result
 
+var _direct_clip_names := false
+
 func _init() -> void:
+	var script: Script = get_script()
+	_direct_clip_names = script != null and script.get_base_script() == null
 	set_process(false)
 
 func _ready() -> void:
@@ -493,6 +497,26 @@ func sync_attachments(id: int) -> void:
 		# pose edit is corrected on the next rig update.
 		if held.global_transform!=target:held.global_transform=target
 
+# Anchor membership and node selection use the same immutable authored names.
+# Keep the lowest physical index for duplicate names, never a live node.
+static func authored_part_index(id: int, entry: Dictionary, model_index: int, parts: Array) -> Variant:
+	var fields: Variant = entry.get("authored_names")
+	if not entry.has("named_parts") or not parts.is_read_only() or not fields is Array or not fields.is_read_only():
+		return null
+	var binding: Variant = entry.named_parts.get(model_index)
+	if binding == null or not is_same(binding.parts, parts) or not is_same(binding.names, fields):
+		if Trace.active: Trace.event("rig.part_index", id, -1, -1, -1, str(model_index), "model_rigs.gd:authored_part_index", "built")
+		var lookup := {}
+		for part in parts:
+			var index := int(part)
+			var key := str(fields[index]).to_lower()
+			if index < int(lookup.get(key, 0x7fffffff)):
+				lookup[key] = index
+		lookup.make_read_only()
+		binding = {"parts": parts, "names": fields, "lookup": lookup}
+		entry.named_parts[model_index] = binding
+	return binding.lookup
+
 func node_for(id: int, model_index: int, part_name: String = "root") -> Node3D:
 	var entry: Variant = entities.get(id)
 	if entry == null or model_index < 0 or model_index >= entry.model_parts.size():
@@ -500,25 +524,15 @@ func node_for(id: int, model_index: int, part_name: String = "root") -> Node3D:
 	var parts: Array = entry.model_parts[model_index]
 	var requested := part_name.to_lower()
 	var root := requested == "root"
-	var fields: Variant = entry.get("parents" if root else "authored_names")
 	var chosen := -1
-	# Only index immutable construction data, and only for models actually queried.
-	# Resolve the physical index against the current nodes on every call.
-	if not root and entry.has("named_parts") and parts.is_read_only() and fields is Array and fields.is_read_only():
-		var binding: Variant = entry.named_parts.get(model_index)
-		if binding == null or not is_same(binding.parts, parts) or not is_same(binding.names, fields):
-			var lookup := {}
-			for part in parts:
-				var index := int(part)
-				var key := str(fields[index]).to_lower()
-				if index < int(lookup.get(key, 0x7fffffff)):
-					lookup[key] = index
-			binding = {"parts": parts, "names": fields, "lookup": lookup}
-			entry.named_parts[model_index] = binding
-		chosen = binding.lookup.get(requested, -1)
-		return entry.nodes[chosen] if chosen >= 0 else null
+	if not root:
+		var lookup: Variant = authored_part_index(id, entry, model_index, parts)
+		if lookup != null:
+			chosen = lookup.get(requested, -1)
+			return entry.nodes[chosen] if chosen >= 0 else null
 	# Model parts can be unordered and names can repeat. Only a lower
 	# physical index can change the result, even if its parent changed.
+	var fields: Variant = entry.get("parents" if root else "authored_names")
 	for part in parts:
 		var index := int(part)
 		if chosen >= 0 and index >= chosen:
@@ -843,10 +857,19 @@ func _play(model: Dictionary, name: String, loop: bool, speed: float, time: floa
 func set_animation(id: int, animation: int, speed: float = 1.0) -> void:
 	set_playback(id, animation, speed)
 
+static func _trace_rig_read(id: int, caller: String, site: String) -> void:
+	Trace.event("animation.rig_read", id, -1, -1, -1, caller, site, "read")
+
 func clip_name(id: int, animation: int, side: int = -1) -> String:
 	if not entities.has(id):
 		return ""
 	var entry: Dictionary = entities[id]
+	return _remapped_animation_name(entry, _base_animation_name(entry, animation, side))
+
+# The caller just read the current entry. Resolve its maps and replacements
+# afresh before any playback callback. Derived rigs retain virtual clip_name.
+func _entry_clip_name(id: int, entry: Dictionary, animation: int, side: int) -> String:
+	if not _direct_clip_names: return clip_name(id, animation, side)
 	return _remapped_animation_name(entry, _base_animation_name(entry, animation, side))
 
 # Reuse the common numeric keys, never the mapping or its result.
@@ -1315,12 +1338,14 @@ func set_reverse_zero_base(id: int, animation: int, loop: bool, side: int, start
 	_dispatch_playback(id, animation, 1.0, loop, false, side, start_time, immediate, 0.0)
 
 func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Variant, restart: bool, side: int, start_time: float, immediate: bool, garment_speed: float) -> void:
-	if not entities.has(id):
+	if Trace.active: _trace_rig_read(id, "dispatch", "model_rigs.gd:_dispatch_playback")
+	var found: Variant = entities.get(id)
+	if found == null:
 		return
-	var entry: Dictionary = entities[id]
+	var entry: Dictionary = found
 	if side >= 0:
 		entry.side = side
-	var name := clip_name(id, animation)
+	var name := _entry_clip_name(id, entry, animation, -1)
 	if name.is_empty() or name == "null":
 		if has_animation_stop_replacement(id, animation, side):
 			# Ordinary Parts playback clears robe and cloak before the body.
@@ -1422,10 +1447,12 @@ func _alloy_animation(index: int, name: String, site: String = "model_rigs.gd:_a
 	return MISSING
 
 func clip_length(id: int, animation: int, side: int = -1) -> float:
-	if not entities.has(id):
+	if Trace.active: _trace_rig_read(id, "length", "model_rigs.gd:clip_length")
+	var found: Variant = entities.get(id)
+	if found == null:
 		return 0.0
-	var entry: Dictionary = entities[id]
-	var name := clip_name(id, animation, side)
+	var entry: Dictionary = found
+	var name := _entry_clip_name(id, entry, animation, side)
 	for index in entry.models.size():
 		var length := _model_clip_length(id, index, entry.models[index], name)
 		if length > 0.0:
@@ -1435,11 +1462,13 @@ func clip_length(id: int, animation: int, side: int = -1) -> float:
 func primary_clip_length(id: int, animation: int) -> float:
 	const EMPTY_ENTRY := {}
 	const NO_MODELS := []
-	var models: Array = entities.get(id, EMPTY_ENTRY).get("models", NO_MODELS)
+	if Trace.active: _trace_rig_read(id, "primary", "model_rigs.gd:primary_clip_length")
+	var entry: Dictionary = entities.get(id, EMPTY_ENTRY)
+	var models: Array = entry.get("models", NO_MODELS)
 	if models.is_empty():
 		return 0.0
 	# Stock gait lengths come from the primary Gob, even with animated equipment.
-	return _model_clip_length(id, 0, models[0], clip_name(id, animation), "model_rigs.gd:primary_clip_length")
+	return _model_clip_length(id, 0, models[0], _entry_clip_name(id, entry, animation, -1), "model_rigs.gd:primary_clip_length")
 
 func _model_clip_length(id: int, index: int, model: Dictionary, name: String,
 		site := "model_rigs.gd:_model_clip_length") -> float:

@@ -506,13 +506,34 @@ func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: A
 	if not target.available:return target
 	var instance: Node3D=target.instance
 	var effect_entry: Dictionary=target.entry
-	var model_indices: Array=instance.call("renderer_alpha_model_indices") if instance.has_method("renderer_alpha_model_indices") else [0]
+	# No selector callback or new metadata can intervene here. The built-in
+	# owner snapshots the current states before any write, so the checked
+	# target and its indices are good for this single instruction only.
+	const NativeActor := preload("res://systems/native_render/actor_instance.gd")
+	var direct: bool = constant_alpha != null and updating and not stopping and not target.predecessor \
+			and is_same(commands, _CONSTANT_ALPHA) and get_script().resource_path == "res://systems/native_render/effect_world.gd" \
+			and world is Node and world.get_script() is GDScript and world.get_script().resource_path == "res://systems/native_render/live_world.gd" \
+			and instance.get_script() == NativeActor and instance.actor_alpha is RefCounted \
+			and instance.actor_alpha.get_script() == NativeActor.ActorAlpha and instance.has_meta(ACTOR_PROGRAM_TOUCHED)
+	var model_indices: Array
+	if direct:
+		model_indices = instance.renderer_alpha_primary_models
+	elif instance.has_method("renderer_alpha_model_indices"):
+		var indices_trace := _trace_effect("effect.alpha_indices", effect_id, "effect_world.gd:_publish_alpha_commands") if Trace.active and constant_alpha != null else 0
+		model_indices = instance.call("renderer_alpha_model_indices")
+		if indices_trace: Trace.end(indices_trace, "selected")
+	else:
+		model_indices = [0]
 	for command in commands:
-		if not _alpha_target_current(effect_id,actor_id,token,target):return {"available":false,"reason":"Target changed during alpha publication"}
+		if not direct:
+			var before := _trace_effect("effect.alpha_recheck", effect_id, "effect_world.gd:_publish_alpha_commands", "before") if Trace.active and constant_alpha != null else 0
+			var current := _alpha_target_current(effect_id,actor_id,token,target)
+			if before: Trace.end(before, "current" if current else "changed")
+			if not current:return {"available":false,"reason":"Target changed during alpha publication"}
 		var accepted:=true
 		match str(command.kind):
 			"set_alpha":
-				_mark_actor_program_touched(instance)
+				if not direct: _mark_actor_program_touched(instance)
 				accepted=instance.has_method("set_renderer_alpha")
 				if accepted:
 					var alpha: float
@@ -553,7 +574,11 @@ func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: A
 		var lease: Variant=effect_entry.get("alpha_lease")
 		var binding_changed: bool=not stopping and not target.predecessor and command.kind!="refresh_visibility" \
 			and (lease==null or lease.model!=instance or lease.key!=target.installed_key)
-		if (stopping or target.predecessor or binding_changed) and not _alpha_target_current(effect_id,actor_id,token,target):return {"available":false,"reason":"Target changed during alpha publication"}
+		if stopping or target.predecessor or binding_changed:
+			var after := _trace_effect("effect.alpha_recheck", effect_id, "effect_world.gd:_publish_alpha_commands", "after") if Trace.active and constant_alpha != null else 0
+			var still_current := _alpha_target_current(effect_id,actor_id,token,target)
+			if after: Trace.end(after, "current" if still_current else "changed")
+			if not still_current:return {"available":false,"reason":"Target changed during alpha publication"}
 		if binding_changed:
 			effect_entry.alpha_lease={"model":instance,"key":target.installed_key}
 	return {"available":true,"attachment_scope":"base model; child propagation remains explicit","scene_detach_parity":false}
@@ -980,6 +1005,14 @@ func _trace_model(op: String, record: Dictionary, site: String) -> int:
 		return _trace_effect(op, record.effect, site, resource)
 	return Trace.begin(op, -1, -1, -1, -1, resource, site)
 
+func _effect_disclosure(actor: int, source: Dictionary) -> Variant:
+	if Trace.active: Trace.event("effect.input", actor, -1, -1, -1, "clientKnownLifetime", "effect_world.gd:_effect_disclosure", "read")
+	var value: Variant = source.get("clientKnownLifetime")
+	# Explicit null on the canonical wire field still shadows a legacy alias.
+	if value != null or source.has("clientKnownLifetime"): return value
+	if Trace.active: Trace.event("effect.input", actor, -1, -1, -1, "disclosureLifetime", "effect_world.gd:_effect_disclosure", "read")
+	return source.get("disclosureLifetime")
+
 func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 	# Pending public siblings are not admitted. Check the exact entry for
 	# partial owners, then the current actor, disclosure and model as usual.
@@ -1004,7 +1037,7 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 	if received == null: return DurationStep.DECLINED
 	var source: Dictionary = received.object
 	if not is_same(cached.lifetime, source.get("nativeLifetime")) \
-			or not is_same(cached.disclosure, source.get("clientKnownLifetime", source.get("disclosureLifetime"))):
+			or not is_same(cached.disclosure, _effect_disclosure(actor, source)):
 		return DurationStep.DECLINED
 	var clock: EffectClock = runtime.clock
 	# 0x140972090 has exactly two ticking program types. A passive duration
@@ -1052,7 +1085,7 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 				and is_same(entries.get(entry.id), entry) and is_same(runtime, entry.runtime) \
 				and is_same(world.desired.get(actor), received) and is_same(source, received.object) \
 				and is_same(cached.lifetime, source.get("nativeLifetime")) \
-				and is_same(cached.disclosure, source.get("clientKnownLifetime", source.get("disclosureLifetime"))):
+				and is_same(cached.disclosure, _effect_disclosure(actor, source)):
 			return DurationStep.SETTLED
 		return DurationStep.UPDATED
 	phase.finish_program_step(step, pivot, true)
@@ -1129,7 +1162,7 @@ func _phase_admission(actor: int,token: int) -> Variant:
 		return null
 	var source: Dictionary=received.object
 	var lifetime: Variant=source.get("nativeLifetime")
-	var disclosure: Variant=source.get("clientKnownLifetime",source.get("disclosureLifetime"))
+	var disclosure: Variant=_effect_disclosure(actor, source)
 	var cached: Variant=phase_admissions.get(actor)
 	if cached!=null and is_same(cached.lifetime,lifetime) and is_same(cached.disclosure,disclosure):
 		if Timing.enabled: Timing.count("count_effect_phase_admission_reused",1)
@@ -1186,20 +1219,31 @@ func anchor(id: int,_token: int,part: String) -> Node3D:
 		if str(node.get_meta("native_part_name","")).to_lower()==part.to_lower(): return node
 	return instance if part=="root" else null
 func descriptor(id: int,token: int=0) -> Dictionary:
+	return _host_descriptor(id,token,false)
+func _host_descriptor(id: int,token: int,indexed: bool) -> Dictionary:
+	const Actor := preload("res://systems/native_render/actor_instance.gd")
+	const Rigs := preload("res://systems/model_rigs.gd")
 	if token!=0: return client_dummies.descriptor(id,token) if is_instance_valid(client_dummies) else {}
 	var instance:=host(id)
 	if instance==null or str(world.installed.get(id,""))!=str(world.desired[id].key): return {}
-	var object: Dictionary=world.desired[id].object; var parts: Array=[]; var name:=""
+	var object: Dictionary = world.desired[id].object
 	if instance.has_meta(GoreModel.UNLOADED):
-		return {"type":int(object.objectType),"parts":parts,"loadedName":name}
+		return {"type":int(object.objectType), "parts":[], "loadedName":""}
 	if instance.get("rigs")!=null:
 		var rig: Dictionary=instance.rigs.entities[id]
-		for index in rig.model_parts[0]: parts.append(rig.authored_names[int(index)])
-		name=str(instance.model_names[0])
-	else:
-		for node in instance.get("parts") if instance.get("parts") is Array else []: parts.append(str(node.get_meta("native_part_name","")))
-		name=str(instance.get_meta("native_model_name",""))
-	return {"type":int(object.objectType),"parts":parts,"loadedName":name}
+		if indexed and instance.get_script()==Actor and instance.rigs is Rigs and instance.rigs.get_script()==Rigs and rig.model_parts[0] is Array:
+			var lookup: Variant = Rigs.authored_part_index(id,rig,0,rig.model_parts[0])
+			if lookup!=null:
+				if Trace.active: Trace.event("effect.part_list", id, PresentationLifetime.native_life(object), -1, -1, "0", "effect_world.gd:descriptor", "indexed")
+				return {"type":int(object.objectType),"part_index":lookup,"loadedName":str(instance.model_names[0])}
+		if Trace.active: Trace.event("effect.part_list", id, PresentationLifetime.native_life(object), -1, -1, "0", "effect_world.gd:descriptor", "copied")
+		var names := []
+		for index in rig.model_parts[0]: names.append(rig.authored_names[int(index)])
+		return {"type":int(object.objectType), "parts":names, "loadedName":str(instance.model_names[0])}
+	var parts := []
+	for node in instance.get("parts") if instance.get("parts") is Array else []:
+		parts.append(str(node.get_meta("native_part_name","")))
+	return {"type":int(object.objectType), "parts":parts, "loadedName":str(instance.get_meta("native_model_name",""))}
 func reserve(actor_id: int,lifetime: int,record: Dictionary,transient: bool,token: int=0,body_parts_receipt: Dictionary={},trace_source_life: int=-1) -> void:
 	if entries.size()>=512: delivery.overflow+=1; diagnose("visual.capacity","Native physical effect list reached its admission bound",0); return
 	next_effect+=1
@@ -1389,42 +1433,70 @@ func _process(delta: float) -> void:
 	var began:=Timing.begin(); advance(delta); Timing.finish("callback_effects",began)
 	DropTrace.mark(DropTrace.AFTER_WORLD)
 func observe_source(id: int) -> void:
-	var source: Variant = world.desired.get(id)
-	if source != null:
-		known[id]=int(source.object.get("nativeLifetime",0)); removed_states.erase(id)
-	elif known.has(id): removed_states[id]=true
+	if Trace.active: Trace.event("effect.owner", id, -1, -1, -1, "desired", "effect_world.gd:observe_source", "read")
+	_observe_received(id, world.desired.get(id))
+
+func _observe_received(id: int, received: Variant) -> Variant:
+	if received == null:
+		if known.has(id): removed_states[id] = true
+		return null
+	if Trace.active: Trace.event("effect.owner", id, -1, -1, -1, "nativeLifetime", "effect_world.gd:_observe_received", "read")
+	var lifetime: Variant = received.object.get("nativeLifetime")
+	known[id] = int(lifetime) if lifetime != null else 0
+	if not removed_states.is_empty(): removed_states.erase(id)
+	return lifetime
 
 # The record pass only prepares missing definitions, retires obsolete records
 # and detaches lost hosts. Runtime clocks and binding checks still run below.
 func _record_source_current(actor: int, source: Dictionary, cached: Dictionary) -> bool:
-	return known.get(actor) == int(source.get("nativeLifetime", 0)) \
-			and is_same(cached.lifetime, source.get("nativeLifetime")) \
-			and is_same(cached.disclosure, source.get("clientKnownLifetime", source.get("disclosureLifetime")))
+	if Trace.active: Trace.event("effect.owner", actor, -1, -1, -1, "nativeLifetime", "effect_world.gd:_record_source_current", "read")
+	var lifetime: Variant = source.get("nativeLifetime")
+	return known.get(actor) == (int(lifetime) if lifetime != null else 0) and is_same(cached.lifetime, lifetime) \
+			and is_same(cached.disclosure, _effect_disclosure(actor, source))
 
-func _records_settled() -> bool:
-	if not reuse_selection_inputs or records.is_empty() or records.size() != entries.size() \
-			or get_script().resource_path != "res://systems/native_render/effect_world.gd":
-		return false
+func _can_check_records() -> bool:
+	return reuse_selection_inputs and not records.is_empty() and records.size() == entries.size() \
+			and get_script().resource_path == "res://systems/native_render/effect_world.gd"
+
+func _records_settled(observe := false) -> bool:
+	if not observe and not _can_check_records(): return false
 	var admitted := 0
+	var settled := true
 	for actor in actor_effects:
 		var tokens: Dictionary = actor_effects[actor]
-		if tokens.size() != 1 or not tokens.has(0) or removed_states.get(actor, false):
-			return false
-		var members: Array = tokens[0]
+		# One failed proof requires the ordinary record pass. Still observe
+		# every remaining public actor so withdrawals take effect this tick.
+		if not settled:
+			if not observe: return false
+			if tokens.has(0): observe_source(actor)
+			continue
+		if not tokens.has(0):
+			settled = false
+			continue
+		if Trace.active: Trace.event("effect.owner", actor, -1, -1, -1, "desired", "effect_world.gd:_records_settled", "read")
 		var received: Variant = world.desired.get(actor)
+		var lifetime: Variant = _observe_received(actor, received) if observe else null
+		if tokens.size() != 1 or removed_states.get(actor, false):
+			settled = false
+			continue
+		var members: Array = tokens[0]
 		var cached: Variant = phase_admissions.get(actor)
 		if received != null and is_instance_valid(world.instances.get(actor)):
 			if cached == null or cached.selection_candidates == null or cached.selected.size() != members.size():
-				return false
-			if not _record_source_current(actor, received.object, cached): return false
+				settled = false
+			elif observe:
+				settled = is_same(cached.lifetime, lifetime) and is_same(cached.disclosure, _effect_disclosure(actor, received.object))
+			else:
+				settled = _record_source_current(actor, received.object, cached)
 		else:
 			# A waiting reservation cannot start before its host arrives. A
 			# previously active one must still visit detach_models in order.
 			for entry in members:
 				if entry.runtime != null or not _bound(entry) or known.get(actor) != int(records[entry.id].lifetime):
-					return false
+					settled = false
+					break
 		admitted += members.size()
-	return admitted == records.size()
+	return settled and admitted == records.size()
 
 # A private dummy or an unfinished definition can require the full record
 # pass even when another actor has a settled public binding. Borrow only
@@ -1467,7 +1539,10 @@ func advance(delta: float) -> void:
 	# character until routing actually changes membership or a lifetime.
 	var indexed_sources: bool = indexed_membership and phase_admission_cache_enabled and (
 			queue.is_empty() or get_script().resource_path == "res://systems/native_render/effect_world.gd")
-	if indexed_sources:
+	# With no event to route, observing an owner and validating the record
+	# have no intervening callbacks. Share the live read only in that walk.
+	var observe_in_records := indexed_sources and queue.is_empty() and _can_check_records()
+	if indexed_sources and not observe_in_records:
 		# Token zero is public. A waiting target may have no active effects yet.
 		for id in actor_effects:
 			if actor_effects[id].has(0): observe_source(id)
@@ -1476,7 +1551,7 @@ func advance(delta: float) -> void:
 			var target := int(event.id)
 			if not actor_effects.has(target) or not actor_effects[target].has(0):
 				observe_source(target)
-	else:
+	elif not indexed_sources:
 		var sources: Dictionary={}
 		for event in queue:
 			if event.kind!="area" and int(event.id)!=0x7f000000: sources[int(event.id)]=true
@@ -1502,7 +1577,7 @@ func advance(delta: float) -> void:
 	phase=Timing.begin()
 	var started:=0
 	const NO_RECORDS := []
-	var settled: bool = indexed_sources and _records_settled()
+	var settled: bool = indexed_sources and _records_settled(observe_in_records)
 	if settled and Timing.enabled: Timing.count("count_effect_prepared_records_reused", records.size())
 	var check_runs: bool = not settled and indexed_sources and reuse_selection_inputs and records.size() == entries.size() \
 			and get_script().resource_path == "res://systems/native_render/effect_world.gd"
@@ -1538,8 +1613,13 @@ func advance(delta: float) -> void:
 		if not visual_tables_ready and (not row.area or int(row.definition.state.visual180) != -1): continue
 		if row.definition.is_empty():
 			var hosts: Dictionary={}
+			# Only native preparation needs membership alone. Keep public, private
+			# and custom descriptors intact, including repeated mutable reads.
+			var indexed: bool = int(row.privateToken)==0 and _visual_loader.get_script()==Definition \
+					and get_script().resource_path=="res://systems/native_render/effect_world.gd"
 			for actor_id in [int(row.actor),int(row.record.sourceId)]:
-				var data:=descriptor(actor_id,int(row.privateToken) if actor_id==int(row.actor) else 0)
+				if indexed and hosts.has(actor_id) and hosts[actor_id].has("part_index"): continue
+				var data:=_host_descriptor(actor_id,0,true) if indexed else descriptor(actor_id,int(row.privateToken) if actor_id==int(row.actor) else 0)
 				if not data.is_empty(): hosts[actor_id]=data
 			if not hosts.has(int(row.actor)): continue
 			var actor: Dictionary=client_dummies.entries[row.actor].object if int(row.privateToken)!=0 else world.desired[row.actor].object

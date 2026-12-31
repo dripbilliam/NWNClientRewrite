@@ -10,7 +10,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## Integration status
 
-**31 December 2026 · Work diagnostics (#57).** In Alloy, open **General → Performance → Work diagnostics**. Capture defaults to Off. Use Counters for repeated work, Entity for a single actor and the work it causes, Full for ancestry and timed spans, or Hitches for a rolling capture. The [capture and report guide](../godot-client/tools/alloy/work_trace/README.md) covers live reads, expected counts, overhead checks, Tracy and the conditions for a matched stock comparison. See [effect pose and program counts](#december-31-effect-poses-and-active-programs) for the latest controlled checks.
+**31 December 2026 · Work diagnostics (#57).** In Alloy, open **General → Performance → Work diagnostics**. Capture defaults to Off. Use Counters for repeated work, Entity for a single actor and the work it causes, Full for ancestry and timed spans, or Hitches for a rolling capture. The [capture and report guide](../godot-client/tools/alloy/work_trace/README.md) covers live reads, expected counts, overhead checks, Tracy and the conditions for a matched stock comparison. See [crowd and rig checks](#december-31-crowd-and-rig-checks) for the latest controlled checks.
 
 **29 December 2026 · All three phases complete.** The [function inventory](CX-FUNCTIONS.txt) records 63 verified native integrations. See the [functional checks](#focused-output-checks-on-v0186) and [matched measurements](#walking-measurements-on-v0186). The client uses the stable CX v0.18.6 renderer and native Rust. Godot still hosts the application, networking interface, gameplay state and input services. Only Alloy renders the client.
 
@@ -157,6 +157,33 @@ CX `DbAnim.GetAnimation` still resolves the primary length. The immediate base r
 For each visibility case, two observers share two positions across 16 updates. One is out of range. Numeric keys take precedence even when null. A missing numeric key permits one text lookup. The 160 selections, 160 position reads and 320 distance checks were unchanged. The visibility table is optional and these cases do not estimate its frequency in live play. CX retains head movement and fade.
 
 The existing actor checks passed, including 972 gait requests, 80 provider comparisons, 132 playback rows, 13 target cases, native movement, equipment and footfalls. These tests establish functional counts. No live performance comparison ran while the user's game was open.
+
+### December 31 crowd and rig checks
+
+The [94-stage publication check](../godot-client/tools/alloy/work_trace/README.md#crowd-rig-and-owner-controls) covers 72 actor and scene updates, five lighting updates and 17 new crowd and model cases. The saved walks had roughly 48 actors and 96 effect models. The new owner test uses 48 actors with three durations each, including separate clocks and voices. These are operation counts in the windowless v0.18.6 client.
+
+| Work counted | Control | Expected | Observed |
+| --- | ---: | ---: | ---: |
+| Rig reads during animation dispatch | 1,540 | 385 | 385 |
+| Rig reads for clip length and primary clip length | 1,188 / 273 | 297 / 91 | 297 / 91 |
+| Owner table reads across 28 crowd updates | 2,692 | 1,540 | 1,540 |
+| Native lifetime reads in those record checks | 4,032 | 1,536 | 1,536 |
+| Legacy disclosure reads in record and duration checks | 2,688 | 576 | 576 |
+| Canonical disclosure reads | 2,688 | 2,688 | 2,688 |
+| Effect list snapshots over those 28 updates | 28 | 0 | 0 |
+| Snapshots during three updates after replacing three effects | 3 | 1 | 1 |
+| Copied part lists across 23 prepared definitions | 46 | 8 | 8 |
+| Authored part index builds across six bursts | 2 | 5 | 5 |
+| Opacity selection copies / target rechecks across six cases | 40 / 43 | 6 / 9 | 6 / 9 |
+| Accepted opacity writes / rejected stale checks | 39 / 2 | 39 / 2 | 39 / 2 |
+
+[Model rigs](../godot-client/systems/model_rigs.gd) read the actor once per playback or length call. Clip replacements and side still resolve live. The two captures each recorded 570 native animation requests, 580 callbacks and 575 time queries across the actor stages. Preparing effects now shares the same immutable authored-name index used for part lookup. The extra index builds cover first use and replacement of names, membership or the actor. Mutable rigs retain their original list reads.
+
+[Effect ownership](../godot-client/systems/native_render/effect_world.gd) combines observation and validation only when the event queue is empty. Queued changes keep a fresh check after routing. The alias remains available when the wire field is absent. [The ordered list](../godot-client/systems/visual_world.gd) retains only IDs until insertion or removal, including same-size replacement. Every step still resolves the live entry. All 4,032 clock increments and voice positions matched across the 28 updates.
+
+The built-in opacity owner can use the current selection directly for one constant write after first touch. Nested callbacks still finish the original write on its own model snapshot. First touch, custom selectors, a custom owner that mutates its input and predecessor leases keep their safeguards.
+
+The combined trial exceeded the recorder's 8,192-row limit. That trace was rejected. Separate crowd captures completed without losses. The two ice orders, 23 focused checks and 25 diagnostics tests passed. No CX changes or live timing runs were made. The user’s game remained open.
 
 ### December 31 effect poses and active programs
 

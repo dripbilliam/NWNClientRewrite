@@ -142,7 +142,7 @@ Run `py -3.12 ice_lookup.py first.jsonl second.jsonl` in this folder to compare 
 
 ## Effect and lighting counts
 
-To include the two additional headless trials, supply installed DensePerf area headers. From the repository root run the following with the same game and build as above.
+To include the three additional headless trials, supply installed DensePerf area headers. From the repository root run the following with the same game and build as above.
 
 ```powershell
 $areas = Join-Path $buildRoot '.cache/host-session/work-areas.json'
@@ -150,7 +150,19 @@ node godot-client/tools/alloy/weather_inputs.mjs --install $gameRoot --dense .ca
 pwsh -File godot-client/tools/alloy/work_trace/check-ice.ps1 -BuildRoot $buildRoot -Install $gameRoot -WindowAreas $areas
 ```
 
-[Publication counts](publication_counts.py) checks each update against the following inputs before reporting totals. It fails on missing or repeated updates, an incomplete trace, extra work or missing work. To compare two saved counter files, run `py -3.12 publication_counts.py effects.jsonl lights.jsonl`. Use `--baseline` only for `136ac38a` with the same fixtures and the trace markers for lamp plans, lamp definitions and rig searches. Use `--original` for the 23 updates at `88596083`. Use `--before-expansion` for the 43 updates at `359b5f12`. Use `--before-walk` for the 52-stage control before clip and visibility changes or `--prior` for `f314d057`. Use `--before-delta` for the 61-stage instrumented control before the receiver changes. Use `--before-poses` for the 61 stages at `6fbf3018` and `--before-actors` for the 71-stage instrumented control. Use `--before-effects` for the 71 stages at `0a3ab797` and `--effect-control` for the instrumented shield and program control. The default verifies all 77 current stages.
+[Publication counts](publication_counts.py) checks each update against the following inputs before reporting totals. It fails on missing or repeated updates, an incomplete trace, extra work or missing work. For the current 94 stages, run `py -3.12 publication_counts.py effects.jsonl lights.jsonl crowd.jsonl` with the three captures in that order. The crowd has a separate capture to stay below the per-frame row limit. Use `--crowd-control` for the same inputs with the instrumented pre-change scripts.
+
+Older versions use just the first two files. Use `--baseline` only for `136ac38a` with the same fixtures and the trace markers for lamp plans, lamp definitions and rig searches. Use `--original` for the 23 updates at `88596083`. Use `--before-expansion` for the 43 updates at `359b5f12`. Use `--before-walk` for the 52-stage control before clip and visibility changes or `--prior` for `f314d057`. Use `--before-delta` for the 61-stage instrumented control before the receiver changes. Use `--before-poses` for the 61 stages at `6fbf3018` and `--before-actors` for the 71-stage instrumented control. Use `--before-effects` for the 71 stages at `0a3ab797` and `--effect-control` for the instrumented shield and program control. Use `--before-crowd` for the 77 stages at `a381981d`.
+
+### Crowd, rig and owner controls
+
+- `animation.rig_read` counts the actor dictionary probes in playback, clip length and primary length, including the old repeated lookup inside name resolution. A single call needs one current rig. The checker derives each actor's calls from the existing stationary, turning, walking, correction, side change and callback steps. Replacements, gait selection and animation requests are still resolved for each call.
+- [Crowd owners](../effect_owner_count_check.gd) use 48 actors with three separate durations each. After the normal two starts per update, the fixture moves every actor and checks every clock and voice. The 16 ordinary steps need 768 source observations and 768 native lifetime reads. The 4 queued steps require a second check after routing. The alias stages remove the canonical field on even actors only. Odd actors carry a deliberately conflicting alias. A fresh call to the duration owner must still read the live disclosure.
+- `effect.order` records each physical list snapshot with its size. Replacing three IDs at the same list size requires a new snapshot on the next walk. All three new durations must start, then each must follow its own actor for four more updates.
+- [Shared parts](../effect_part_count_check.gd) run six bursts with self targets, separate sources, replaced names and membership, mutable arrays and a new actor using the old ID. `effect.part_list` distinguishes indexing from copying, and `rig.part_index` counts actual index builds. The check verifies each chosen anchor and independent definition state before model admission.
+- [Opacity owners](../alpha_owner_count_check.gd) check the 17 selected models on every steady write. A nested write must see the new roster immediately while the outer write finishes on its original states. First-touch metadata, a custom model owner that clears its input, a replaced lease and a custom selector that changes disclosure all require the guarded path. `effect.alpha_recheck` records the check before or after publication and whether the owner changed.
+
+### Earlier publication controls
 
 - `shields-idle` publishes four shields per wizard for 32 ticks. Expect 256 unchanged pose decisions, 64 anchor searches and zero new snapshots or CX pose calls. Moving shield 2 and restoring it each require exactly one snapshot and one submission. The checker verifies `effect.attachment` by serial on the other shield and beam stages too.
 - `alpha-steady`, `alpha-pulse` and `color-cycle` each move one actor through 32 steps. Durations 1 and 2 can share a binding. Duration 3 invokes a synchronous callback, so duration 4 must validate its binding again. Expect three `effect.duration` and one successful `effect.passive` per step. The control also tried the passive path on duration 3 and failed every time.
