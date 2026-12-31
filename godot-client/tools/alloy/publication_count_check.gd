@@ -325,6 +325,94 @@ func _delta_updates() -> bool:
 	Recorder.end(token, "checked" if ok else "failed")
 	return _check(ok, "Changed model input, lifetime or removal retained an old key")
 
+func _callback_controls() -> bool:
+	# Both wizards are still walking. Deliver a genuine repeat request with
+	# a listener attached to one wizard, then remove it and request again.
+	var rigs = _world.instances[WIZARD_ID].rigs
+	var events := []
+	var listener := func(id: int, index: int, event: String, serial: int):
+		events.append([id, index, event, serial])
+	for connected in [true, false]:
+		if connected: rigs.model_event.connect(listener)
+		var token := _stage("callback-listener" if connected else "callback-detached")
+		for id in [WIZARD_ID, TRANSFER_ID]: _world.apply_pose(id)
+		var ok := events.size() == (2 if connected else 0)
+		if ok and connected:
+			for i in 2:
+				var slot := 11 if i == 0 else 0
+				var serial := int(rigs.entities[WIZARD_ID].models[slot].get("play_serial", 0))
+				ok = ok and events[i] == [WIZARD_ID, slot, "startwalk", serial]
+		Recorder.end(token, "checked" if ok else "failed")
+		if connected: rigs.model_event.disconnect(listener)
+		if not _check(ok, "Raw callback order and serial " + str(events)): return false
+		events.clear()
+	return true
+
+func _wind_controls() -> bool:
+	const Wind := preload("res://systems/native_data/creature_wind.gd")
+	var ids := [WIZARD_ID, SATYR, FIXED_ROBE, TRANSFER_ID]
+	var facts := {"paused":false}
+	var phase := func(id: int, _instance: Node3D) -> int: return int(id == WIZARD_ID or id == TRANSFER_ID)
+	var mode := func() -> int:
+		Recorder.event("fixture.wind_mode", -1, -1, -1, -1, "", "publication_count_check", "called")
+		return 2 if facts.paused else 0
+	_world.configure_creature_wind(Wind.PLAYER, phase, mode)
+	var player = _world.instances[WIZARD_ID]
+	var unloaded: StringName = _world.GoreModel.UNLOADED
+	if not _check(not player.has_meta(unloaded), "Wind fixture starts loaded"): return false
+	for step in [
+			["player", Wind.PLAYER, WIZARD_ID, [WIZARD_ID], 16],
+			["handoff", Wind.PLAYER, TRANSFER_ID, [TRANSFER_ID], 1],
+			["paused", Wind.PLAYER, TRANSFER_ID, [], 1],
+			["visible", Wind.VISIBLE_CREATURES, WIZARD_ID, [WIZARD_ID, TRANSFER_ID], 1],
+			["steady", Wind.VISIBLE_CREATURES, WIZARD_ID, [WIZARD_ID, TRANSFER_ID], 4],
+			["unloaded", Wind.VISIBLE_CREATURES, WIZARD_ID, [TRANSFER_ID], 1],
+			["off", Wind.OFF, WIZARD_ID, [], 1]]:
+		_world.set_creature_wind_mode(step[1])
+		_world.controlled_id = step[2]
+		facts.paused = step[0] == "paused"
+		if step[0] == "unloaded": player.set_meta(unloaded, true)
+		var token := _stage("wind-" + step[0])
+		var ok := true
+		for i in step[4]:
+			for id in ids:
+				if not _presenter._sync_actor_wind(_world, id, _world.instances[id]): ok = false
+				if _presenter._actors[id].get("wind", false) != (id in step[3]): ok = false
+		Recorder.end(token, "checked" if ok else "failed")
+		if step[0] == "unloaded": player.remove_meta(unloaded)
+		if not _check(ok, "Wind " + step[0] + " " + _presenter._fault): return false
+	return true
+
+func _floor_controls() -> bool:
+	const FloorProbe := preload("res://tools/alloy/motion_floor_check.gd")
+	var owner := FloorProbe.World.new()
+	root.add_child(owner)
+	var layout := FloorProbe.Bsp.new()
+	var mesh := ArrayMesh.new()
+	var ok: bool = owner.scene.configure(owner, owner.guard, owner.witness, true) \
+			and layout.build(1,1,5,10.0).available and owner.scene.begin_stock_scene(layout)
+	var tile := FloorProbe.make_floor(owner, mesh)
+	ok = ok and owner.scene.admit_stock_placement(tile)
+	var original: Callable = _world.motion.support_query
+	_world.motion.support_query = owner.scene.query
+	var surface := FloorProbe.CountingSurface.new()
+	owner.surface = surface
+	owner.reset_counts()
+	var token := _stage("floor-shared")
+	for i in 16:
+		for id in [WIZARD_ID, TRANSFER_ID]:
+			var child := Recorder.begin("fixture.projection", id, id, -1, -1, "", "publication_count_check")
+			var state := {"position":Vector3(3,4,1 if id == WIZARD_ID else 7)}
+			var point: Vector3 = _world.motion._resolve_path_support(state, Vector3(3,4,0))
+			ok = ok and is_equal_approx(point.z, 1.0)
+			Recorder.end(child, "projected")
+	ok = ok and owner.reads == 160 and owner.scope_count == 192
+	Recorder.end(token, "checked" if ok else "failed")
+	_world.motion.support_query = original
+	owner.scene.retire()
+	owner.free()
+	return _check(ok, "First and second ray with shared floor")
+
 func _retained_scenery() -> bool:
 	# Match the two installed tiles in pose_pixels_check for any footfall
 	# delivered during the longer motion sequence.
@@ -339,6 +427,7 @@ func _retained_scenery() -> bool:
 	if not await _bow(): return false
 	if not _shields() or not _beam() or not _lamps() or not _motion_updates(): return false
 	if not _roster() or not _walk_handoff(): return false
-	if not _delta_updates(): return false
+	if not _delta_updates() or not _callback_controls() or not _wind_controls(): return false
+	if not _floor_controls(): return false
 	print("Publication counts verified")
 	return true

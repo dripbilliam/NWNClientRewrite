@@ -158,6 +158,29 @@ For each visibility case, two observers share two positions across 16 updates. O
 
 The existing actor checks passed, including 972 gait requests, 80 provider comparisons, 132 playback rows, 13 target cases, native movement, equipment and footfalls. These tests establish functional counts. No live performance comparison ran while the user's game was open.
 
+### December 31 actor callback and floor checks
+
+The [71-stage publication check](../godot-client/tools/alloy/work_trace/README.md#actor-playback-wind-and-movement) now measures repeated work in actor poses, callbacks and ground queries. Earlier walking logs put pose inputs at 2.511 ms and actors at 2.058 ms per presented interval. The four first visits in the saved trials below recorded 488,592 tile probes across 488,631 movement support queries. These figures guided the choice of tests. The following counts come from controlled, windowless v0.18.6 runs.
+
+| Test and operation | Control | Expected | Observed |
+| --- | ---: | ---: | ---: |
+| Two walkers and two stationary actors, 16 ticks, initial recipient lookups | 200 | 100 | 100 |
+| Same ticks, callback serial reads | 100 | 4 | 4 |
+| Same ticks, event names converted to lowercase | 66 | 2 | 2 |
+| Same ticks, reads for a local replacement queue | 32 | 0 | 0 |
+| Native requests / arrivals / primary footstep calls | 96 / 100 / 2 | 96 / 100 / 2 | 96 / 100 / 2 |
+| 16 name updates on four actors, callback serial reads | 96 | 0 | 0 |
+| Player wind, 16 passes over four owners, client-mode calls | 64 | 16 | 16 |
+| Same passes, unloaded-marker checks | 64 | 16 | 16 |
+| Two actors sharing a floor, 32 probes, tile field reads | 288 | 128 | 128 |
+| Ground rays / readiness reads / scope checks | 48 / 160 / 192 | 48 / 160 / 192 | 48 / 160 / 192 |
+
+CX still decides playback and sends each callback. The [rig](../godot-client/systems/model_rigs.gd) checks raw model listeners at every arrival. When none are attached, lowercase start and loop events require no serial or gameplay routing. Connected listeners receive the original order and serials. Weapon completions and footfalls retain their normal checks. The scene advance leaves attribution to the actual recipients. Both primary footstep calls and both matching robe arrivals belonged to 757.
+
+The [world](../godot-client/systems/native_render/live_world.gd) rejects unrelated wind candidates early in player mode. Transferring control still disables the old owner and enables the new one. The [support scene](../godot-client/systems/native_render/native_client_support_scene.gd) reads each terrain field once per probe, including fresh reads at a seam. A separate getter counted 64 then 32 definition reads. The full floor transcript matched byte for byte, including nested requests, invalidations, changed transforms, withdrawal and replacement.
+
+Both instrumented versions passed their own expectations and rejected the other set. The native checks also covered actor withdrawal, callback reentry, add-ins, footsteps, the compiled movement route and offscreen creature rendering. No CX source changed. A user game was open, so these are work reductions with no new frame timing or measured FPS change.
+
 ### December 31 snapshot costs and native zones
 
 **Protocol processing showed the largest increase on slow walking frames.** The [analysis tool](../godot-client/tools/alloy/work_trace/README.md#saved-frame-drops-and-native-zones) matched four saved v0.18.6 DensePerf runs to the driver's crowd and map windows. The trial and process pairs in chronological order were `3814f7e975` / 26808, `1e892f26b7` / 15296, `605bf18b1a` / 40944 and `ff8007a28a` / 40728. Each used 3440×1369, four shadowed point lights and continuous sun shadow coverage.

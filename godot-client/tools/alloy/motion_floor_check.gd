@@ -20,12 +20,20 @@ class Tile extends Node3D:
 class Surface extends RefCounted:
 	var definition := {"width":1, "height":1, "tiles":[{}]}
 
+class CountingSurface extends RefCounted:
+	var reads := 0
+	var data: Dictionary = {"width":1, "height":1, "tiles":[{}]}
+	var definition: Dictionary:
+		get:
+			reads += 1
+			return data
+
 class World extends Node3D:
 	var generation := 4
 	var area_id := 58
 	var closed := false
 	var retiring := false
-	var surface := Surface.new()
+	var surface: RefCounted = Surface.new()
 	var terrain := RefCounted.new()
 	var scope_count := 0
 	var reads := 0
@@ -63,22 +71,22 @@ func _check(ok: bool, label: String) -> void:
 
 # As in the private rig_vertical_support_check fixture, two triangles with
 # authored floor AABBs, installed through the production placement API.
-func _floor() -> Tile:
+static func make_floor(owner: World, mesh: ArrayMesh) -> Tile:
 	var tree := AabbTree.ascii_tree([
 		[-5,-5,0, 5,5,0, -1], [-5,-5,0, 5,5,0, 0], [-5,-5,0, 5,5,0, 1]], 2)
 	var data := Geometry.new()
 	data.configure({"vertices":PackedFloat32Array([-5,-5,0, 5,-5,0, 5,5,0, -5,5,0]),
 		"indices":PackedInt32Array([0,1,2, 0,2,3]), "native_surface_types":PackedInt32Array([0,0]),
 		"native_aabb_tree":tree})
-	geometry.set_meta(&"native_scene_geometry", data)
+	mesh.set_meta(&"native_scene_geometry", data)
 	var tile := Tile.new()
-	world.add_child(tile)
+	owner.add_child(tile)
 	tile.position = Vector3(5,1,-5)
 	var part := Node3D.new()
 	tile.add_child(part)
 	tile.parts.append(part)
 	tile.pick_surfaces.append(part)
-	part.set_meta(&"native_pick_geometry", geometry)
+	part.set_meta(&"native_pick_geometry", mesh)
 	part.set_meta(&"native_mesh_source", {"node_is_aabb":true, "part_index":0,
 		"native_tilefade_available":true, "native_tilefade":0})
 	return tile
@@ -144,6 +152,37 @@ func _validate(tile: Tile) -> void:
 	hit = _observe("replacement", at, 2.0)
 	_check(hit.available and hit.position.z == 2.0, "warm slot republished")
 
+func _tile_reads() -> void:
+	# Count actual property access independently of the optional trace.
+	var original := world.surface
+	var surface := CountingSurface.new()
+	world.surface = surface
+	world.reset_counts()
+	var before := OS.get_cmdline_user_args().has("--before-tile-reuse")
+	var at := Vector3(3,4,0)
+	for i in 32:
+		var result := world.scene.query(at, 2.0 if i < 16 else 7.0)
+		trace.append(["tile", result, world.reads, world.scope_count])
+		_check(result.available and is_equal_approx(result.position.z, 2.0) and result.rays == (1 if i < 16 else 2),
+			"tile projection " + str(i))
+	_check(surface.reads == (64 if before else 32), "one definition per tile probe")
+	_check(world.reads == 160 and world.scope_count == 192, "all readiness and scope checks retained")
+	print("MOTION_TILE_READS probes=32 definition=", surface.reads,
+		" rays=48 witnesses=", world.reads, " guards=", world.scope_count)
+	# Each new probe must observe changes to the published dictionary.
+	for field in ["width", "height", "tiles"]:
+		var saved: Variant = surface.data[field]
+		surface.data[field] = null
+		var invalid := world.scene.query(at, 2.0)
+		_check(not invalid.available and invalid.reason == "Malformed client support tile definition", field)
+		surface.data[field] = saved
+	surface.data.tiles.clear()
+	var missing := world.scene.query(at, 2.0)
+	_check(not missing.available and missing.reason == "Client support tile slot not prepared", "withdrawn slot")
+	surface.data.tiles.append({})
+	_check(world.scene.query(at, 2.0).available, "restored slot")
+	world.surface = original
+
 func _bench() -> void:
 	var points: Array[Vector3] = []
 	for i in COUNT:
@@ -178,9 +217,10 @@ func _run() -> void:
 	var layout := Bsp.new()
 	_check(world.scene.configure(world, world.guard, world.witness, true), "configured")
 	_check(layout.build(1,1,5,10.0).available and world.scene.begin_stock_scene(layout), "topology")
-	var tile := _floor()
+	var tile := make_floor(world, geometry)
 	_check(world.scene.admit_stock_placement(tile), "publication")
 	_validate(tile)
+	_tile_reads()
 	if failures.is_empty() and OS.get_cmdline_user_args().has("--motion-bench"): _bench()
 	world.scene.retire()
 	world.free()

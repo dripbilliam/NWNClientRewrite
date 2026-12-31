@@ -296,7 +296,109 @@ def delta_predictions(before):
     return result
 
 
-def extra_counts(db, name, label):
+# Raw lifecycle consumers are optional. CX always receives and completes
+# each request, including every repeated body and garment animation.
+POSE_OPS = ("pose.scale", "pose.cast", "pose.special", "pose.equipment", "animation.ensure", "animation.pivot",
+            "animation.validate", "animation.recipient", "animation.serial", "animation.normalize",
+            "animation.replacement_serial")
+
+
+def pose_predictions(counts, before, ticks=1, listeners=(), walkers_only=False):
+    for actor, robe in (("751", 11), ("752", 0), ("753", 0), ("757", 10)):
+        if walkers_only and not robe:
+            continue
+        counts["pose.scale", actor, "absent"] = ticks
+        for op in ("pose.cast", "pose.special", "pose.equipment"):
+            counts[op, actor, "observed"] = ticks
+        counts["animation.ensure", actor, "ready"] = ticks
+        counts["animation.pivot", actor, "checked"] = ticks
+        counts["animation.validate", actor, "gait" if robe else "lookup"] = ticks
+        if before and robe:
+            counts["animation.replacement_serial", actor + "/0", "read"] = ticks
+        for slot in ([0, robe] if robe else [0]):
+            key = f"{actor}/{slot}"
+            counts["animation.recipient", key, "read"] = ticks
+            if before:
+                counts["animation.recipient", key, "rechecked"] = ticks
+            if before or actor in listeners:
+                counts["animation.serial", key, "read"] = ticks
+                if not slot:
+                    counts["animation.normalize", key, "lowercase"] = ticks
+
+
+def actor_predictions(effects, before):
+    pose_predictions(effects["delta-stable"], before, 16)
+    walk = effects["walk-two"]
+    pose_predictions(walk, before, 16)
+    walk["actor.advance", "", "advanced"] = 16
+    # 757 has two authored footfalls, each with a separate robe arrival.
+    # Unlike start/loop these must still go through gameplay cue selection.
+    for slot in (0, 10):
+        key = f"757/{slot}"
+        walk["animation.recipient", key, "read"] += 2
+        if before:
+            walk["animation.recipient", key, "rechecked"] += 2
+        walk["animation.serial", key, "read"] += 2
+        if not slot:
+            walk["animation.normalize", key, "lowercase"] += 2
+    ids = ("751", "752", "753", "757")
+    for actor in ids:
+        for op, outcome in (("actor.placement", "current"), ("actor.wind", "unchanged"), ("actor.colours", "checked")):
+            walk[op, actor, outcome] = 16
+
+    for stage, listeners in (("listener", ("751",)), ("detached", ())):
+        counts = Counter()
+        pose_predictions(counts, before, listeners=listeners, walkers_only=True)
+        for actor, robe in (("751", 11), ("757", 10)):
+            counts["bridge.request_animation", actor + "/walk", "returned"] = 2
+            counts["bridge.callback.animation", actor, "accepted"] = 2
+            for slot in (0, robe):
+                key = f"{actor}/{slot}"
+                counts["animation.request", key + ":walk", "submitted"] = 1
+                counts["animation.arrival", key + ":startwalk", "follower" if slot else "primary"] = 1
+                if actor in listeners:
+                    counts["animation.callback", key + ":startwalk", "consumed"] = 1
+        effects["callback-" + stage] = counts
+
+    # Check queries independently of changes to native state, including
+    # disabling the previous player and missing visibility on a retired model.
+    enabled = set()
+    for stage, player, selected, repeats in (
+            ("player", "751", {"751"}, 16), ("handoff", "757", {"757"}, 1),
+            ("paused", "757", set(), 1), ("visible", None, {"751", "757"}, 1),
+            ("steady", None, {"751", "757"}, 4), ("unloaded", None, {"757"}, 1),
+            ("off", None, set(), 1)):
+        counts = Counter()
+        for actor in ids:
+            changed = actor in (enabled ^ selected)
+            if changed:
+                counts["actor.wind", actor, "enabled" if actor in selected else "disabled"] = 1
+                counts["bridge.actor_wind", actor, "returned"] = 1
+            if repeats > changed:
+                counts["actor.wind", actor, "unchanged"] = repeats - changed
+            if stage == "off" or (not before and player and actor != player):
+                continue
+            counts["wind.query", actor, "unloaded"] = repeats
+            if stage == "unloaded" and actor == "751":
+                continue
+            counts["wind.query", actor, "client"] = repeats
+            counts["fixture.wind_mode", actor, "called"] = repeats
+            if not player:
+                counts["wind.query", actor, "visibility"] = repeats
+        effects["wind-" + stage] = counts
+        enabled = selected
+
+    counts = Counter()
+    for actor in ("751", "757"):
+        counts["fixture.projection", actor, "projected"] = 16
+        counts["motion.support", actor, "applied"] = 16
+        for field in ("definition", "width", "height", "tiles"):
+            per_probe = (3 if field == "tiles" else 2) if before else 1
+            counts["motion.tile_read", actor + "/" + field, "read"] = 16 * per_probe
+    effects["floor-shared"] = counts
+
+
+def extra_counts(db, name, label, actor_checks):
     if name.startswith("bow-"):
         ops = ("fixture.bow.tick", "projectile.prefetch", "effect.hint", "resource.model.prefetch", "bridge.effect_prefetch")
     elif name.startswith("motion-"):
@@ -309,6 +411,13 @@ def extra_counts(db, name, label):
         ops = ("animation.times", "bridge.animation_times")
     elif name.startswith("look-"):
         ops = ("look.roster", "look.point", "look.distance", "look.visibility", "fixture.look")
+    elif name.startswith("callback-"):
+        ops = POSE_OPS + ("animation.request", "animation.arrival", "animation.callback",
+                          "bridge.request_animation", "bridge.callback.animation")
+    elif name.startswith("wind-"):
+        ops = ("wind.query", "fixture.wind_mode", "actor.wind", "bridge.actor_wind")
+    elif name == "floor-shared":
+        ops = ("fixture.projection", "motion.support", "motion.tile_read")
     elif name.startswith("delta-"):
         ops = ("fixture.header", "lamp.area", "lamp.area_row", "delta.row", "delta.model_key", "delta.prior_key",
                "delta.combat", "delta.notify", "delta.perception", "pose.apply", "animation.request",
@@ -322,6 +431,10 @@ def extra_counts(db, name, label):
                "bridge.animation_times", "bridge.request_animation", "bridge.callback.animation")
     else:
         return Counter()
+    if actor_checks and name in ("walk-two", "delta-stable"):
+        ops += POSE_OPS
+        if name == "walk-two":
+            ops += ("actor.advance", "actor.placement", "actor.wind", "actor.colours")
     counts = Counter()
     for op, entity, resource, site, result, count in db.execute("""
             SELECT op,entity,resource,site,result,count FROM events WHERE entity=? OR source=?""", (label, label)):
@@ -330,15 +443,17 @@ def extra_counts(db, name, label):
         key = str(entity)
         if op in ("effect.hint", "resource.model.prefetch"):
             key = resource
-        elif op in ("bridge.advance_world_scene", "fixture.header", "lamp.area"):
+        elif op in ("bridge.advance_world_scene", "actor.advance", "fixture.header", "lamp.area"):
             key = ""
         elif op in ("animation.request", "animation.callback"):
             # Ignore the session-local model handle, retain the slot and clip/event.
             key += "/" + resource.partition(":")[2]
-        elif op in ("look.roster", "look.distance", "look.visibility", "fixture.look", "motion.field"):
+        elif op in ("animation.recipient", "animation.serial", "animation.normalize", "animation.replacement_serial",
+                    "motion.tile_read", "look.roster", "look.distance", "look.visibility", "fixture.look", "motion.field"):
             key += "/" + resource
         elif op in ("animation.times", "animation.arrival", "animation.clip_reuse", "animation.gait",
-                    "animation.playback") or (op == "bridge.request_animation" and name.startswith(("walk-", "delta-"))):
+                    "animation.playback") or (op == "bridge.request_animation" and
+                                              name.startswith(("walk-", "delta-", "callback-"))):
             key += "/" + resource
             if op == "animation.times" and result == "read":
                 result = site.rsplit(":", 1)[-1]
@@ -356,7 +471,7 @@ def verify(path, expected):
             require((outcome, n) == ("checked", 1), f"{name}: update failed or repeated")
             # A call with its own subject inherits the marker as source.
             # A call without one inherits the marker as subject.
-            observed = extra_counts(db, name, label)
+            observed = extra_counts(db, name, label, "floor-shared" in expected)
             for op, entity, resource, result, count in db.execute("""
                 SELECT op,entity,resource,result,count FROM events WHERE (entity=? OR source=?)
                 AND op IN ('effect.pose','effect.anchor_scan','bridge.effect_pose','bridge.effect_reference','lamp.definition',
@@ -384,6 +499,8 @@ def main():
     version.add_argument("--before-walk", action="store_true", help="check the expanded fixture before clip and visibility changes")
     version.add_argument("--prior", action="store_true", help="check the 52 updates at f314d057")
     version.add_argument("--before-delta", action="store_true", help="check the expanded fixture before delta optimizations")
+    version.add_argument("--before-actors", action="store_true", help="check the instrumented actor and floor control")
+    version.add_argument("--before-poses", action="store_true", help="check the 61 updates at 6fbf3018")
     args = parser.parse_args()
     print("| Controlled update | Verified calls |\n| --- | --- |")
     try:
@@ -397,6 +514,8 @@ def main():
                 effects.update(walk_predictions(args.before_walk))
                 if not args.before_walk and not args.prior:
                     effects.update(delta_predictions(args.before_delta))
+                    if not args.before_delta and not args.before_poses:
+                        actor_predictions(effects, args.before_actors)
         verify(args.effects, effects)
         verify(args.lights, lights)
     except (OSError, ValueError) as exc:

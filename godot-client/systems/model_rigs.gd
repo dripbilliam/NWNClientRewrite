@@ -77,23 +77,30 @@ func alloy_animation_event(generation: int, id: int, binding: int, index: int, e
 	if not _actor_events_bound or generation != _alloy_generation or id != _alloy_object or binding != _binding_serial:
 		if Trace.active: Trace.event("animation.callback", id, -1, -1, -1, "%d:%d:%d" % [generation, binding, index], "model_rigs.gd:alloy_animation_event", "discarded")
 		return true
+	if Trace.active: Trace.event("animation.recipient", id, -1, -1, -1, str(index), "model_rigs.gd:alloy_animation_event", "read")
 	var entry: Variant = entities.get(id)
-	if entry == null or not _cue_actor_is_live(id, entry): return true
+	if entry == null or not _cue_root_live(entry): return true
 	if index < 0 or index >= entry.models.size() or event_name.is_empty(): return false
-	var model: Dictionary = entry.models[index]
-	var serial := int(model.get("play_serial", 0))
 	if Trace.active:
 		Trace.event("animation.arrival", id, -1, -1, -1, "%d:%s" % [index, event_name],
-			"model_rigs.gd:alloy_animation_event", "primary" if model.get("event_source", false) else "follower")
-	# The model callback gets the original Gob event, including lifecycle
-	# notifications. Only the designated gameplay source owns combat/audio.
-	if model_event.has_connections():
+			"model_rigs.gd:alloy_animation_event", "primary" if entry.models[index].get("event_source", false) else "follower")
+	# CX sends lowercase start and loop prefixes even on a repeated request.
+	# Only raw model listeners receive these. Check connections on each arrival,
+	# including nested requests. Done events can be weapon completions.
+	var raw_listener := model_event.has_connections()
+	if not raw_listener and (event_name.begins_with("start") or event_name.begins_with("loop")):
+		return true
+	var model: Dictionary = entry.models[index]
+	var serial := int(model.get("play_serial", 0))
+	if Trace.active: Trace.event("animation.serial", id, -1, -1, -1, str(index), "model_rigs.gd:alloy_animation_event", "read")
+	if raw_listener:
 		var trace := Trace.begin("animation.callback", id, -1, -1, -1, "%d:%d:%s" % [binding, index, event_name],
 			"model_rigs.gd:model_event") if Trace.active else 0
 		model_event.emit(id, index, event_name, serial)
 		if trace: Trace.end(trace, "consumed" if binding == _binding_serial and _actor_events_bound else "invalidated")
 		if not _actor_events_bound or binding != _binding_serial or not _cue_actor_is_live(id, entry): return true
 	if not model.get("event_source", false): return true
+	if Trace.active: Trace.event("animation.normalize", id, -1, -1, -1, str(index), "model_rigs.gd:alloy_animation_event", "lowercase")
 	var key := event_name.to_lower()
 	if key in CreatureBodyPlayback.WEAPON_COMPLETIONS or not (key.begins_with("start") or key.begins_with("loop") or key.begins_with("done")):
 		var trace := Trace.begin("animation.callback", id, -1, -1, -1, "%d:%d:%s" % [binding, index, event_name],
@@ -1377,7 +1384,12 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 			# The independent Wield and wing/tail players keep their own owners.
 			const EMPTY := {}
 			if model.get("part_source", EMPTY).get("body_playback_rate", model.get("event_source", false)):
-				var previous_serial := int(model.get("play_serial", 0))
+				# Only the unbound playback owner queues replacement completions.
+				# A withdrawal during playback changes _bound_parts and exits below.
+				var previous_serial := 0
+				if pieces == null:
+					if Trace.active: Trace.event("animation.replacement_serial", id, -1, -1, -1, str(model_index), "model_rigs.gd:_dispatch_playback", "read")
+					previous_serial = int(model.get("play_serial", 0))
 				if _play_stock_body(id, int(model_index), animation, name, rate, loop, start_time, immediate):
 					if not is_same(entities.get(id), entry) or (pieces != null and pieces != _bound_parts):
 						return
@@ -1489,8 +1501,11 @@ static func model_events(events: Array, from: float, to: float, flags: int = 0) 
 	return result
 
 func _cue_actor_is_live(id: int, entry: Dictionary) -> bool:
-	if not is_same(entities.get(id), entry) or is_queued_for_deletion():
-		return false
+	# A signal can replace this ID. Re-read it at each callback boundary.
+	return is_same(entities.get(id), entry) and _cue_root_live(entry)
+
+func _cue_root_live(entry: Dictionary) -> bool:
+	if is_queued_for_deletion(): return false
 	if not entry.has("root"):
 		return true
 	var root: Variant = entry.root

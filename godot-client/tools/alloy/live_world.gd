@@ -1779,10 +1779,16 @@ func _advance_follow(session, world, delta: float, controlled: int, geometry: in
 	return true
 
 func _sync_actor_wind(world, id: int, instance: Node3D) -> bool:
+	var trace := Trace.begin("actor.wind", id, -1, -1, -1, "", "live_world.gd:_sync_actor_wind") if Trace.active else 0
 	var enabled: bool = world.creature_wind_enabled(id, instance)
-	if _actors[id].get("wind", false) == enabled: return true
-	if not _accept(ClassDB.class_call_static(BACKEND, &"actor_wind", _generation, id, int(enabled))): return false
+	if _actors[id].get("wind", false) == enabled:
+		if trace: Trace.end(trace, "unchanged")
+		return true
+	if not _accept(ClassDB.class_call_static(BACKEND, &"actor_wind", _generation, id, int(enabled))):
+		if trace: Trace.end(trace, "failed")
+		return false
 	_actors[id].wind = enabled
+	if trace: Trace.end(trace, "enabled" if enabled else "disabled")
 	return true
 
 func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStory.DEFAULT, session = null, fov := 0.0) -> bool:
@@ -1800,8 +1806,11 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 		var loose_item := _creatures[id] == 6
 		# A rig detached by a replacement or death no longer owns any runs.
 		# Retire its native queues before a new binding seeds its own clips.
-		if not _admitted(world, id, instance) or not is_instance_valid(instance.rigs) \
-				or (not loose_item and (not world.motion.objects.has(id) or targets.get(id) != instance.rigs)):
+		var placement := Trace.begin("actor.placement", id, -1, -1, -1, "", "live_world.gd:_sync_actors") if Trace.active else 0
+		var current: bool = _admitted(world, id, instance) and is_instance_valid(instance.rigs) \
+				and (loose_item or (world.motion.objects.has(id) and targets.get(id) == instance.rigs))
+		if placement: Trace.end(placement, "current" if current else "withdrawn")
+		if not current:
 			# Only withdrawal of an otherwise live rig needs its CX queue back.
 			var resume: bool = not loose_item and _actors.has(id) and is_instance_valid(instance) \
 					and _actors[id].owner == instance.get_instance_id() and not instance.retired \
@@ -1841,16 +1850,25 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 		var animation: int = combat.visual_animation(id, movement.animation)
 		var sent := _accept(publish_actor_motion(_generation, id, movement, appearance, animation, step_ms))
 		if trace and sent: _trace_motion_input(id, movement, appearance, animation, step_ms)
-		if sent: sent = _accept(instance.publish_equipment_colours(_generation))
+		if sent:
+			var colours := Trace.begin("actor.colours", id, -1, -1, -1, "", "live_world.gd:_sync_actors") if trace else 0
+			sent = _accept(instance.publish_equipment_colours(_generation))
+			if colours: Trace.end(colours, "checked" if sent else "failed")
 		if sent: sent = _sync_actor_wind(world, id, instance)
 		if trace: Trace.end(trace, "submitted" if sent else "failed")
 		if not sent: return false
 	# Advance existing queues exactly once. New actors already carry the
 	# current gameplay sample, even when the previous draw had to wait.
+	# Scene-wide work may issue cues on any actor. Keep the original source.
+	var advance := Trace.begin("actor.advance", -1, -1, -1, -1, "", "live_world.gd:_sync_actors") if Trace.active else 0
+	var advanced: bool
 	if session != null:
-		if not _advance_follow(session, world, delta, controlled, SecondStory.geometry_flag(mode), focus, fov): return false
-	elif not _accept(ClassDB.class_call_static(BACKEND, &"advance_world_scene", _generation, delta, controlled,
-			SecondStory.geometry_flag(mode), focus.x, focus.y, focus.z)): return false
+		advanced = _advance_follow(session, world, delta, controlled, SecondStory.geometry_flag(mode), focus, fov)
+	else:
+		advanced = _accept(ClassDB.class_call_static(BACKEND, &"advance_world_scene", _generation, delta, controlled,
+				SecondStory.geometry_flag(mode), focus.x, focus.y, focus.z))
+	if advance: Trace.end(advance, "advanced" if advanced else "failed")
+	if not advanced: return false
 	for id in pending:
 		var instance: AnimatedModel = world.instances[id]
 		var plan: Array = world.alloy_creature_models.get(id, [])

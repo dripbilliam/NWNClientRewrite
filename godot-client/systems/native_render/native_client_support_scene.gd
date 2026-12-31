@@ -4,6 +4,7 @@ extends RefCounted
 # Root must supply published-static-scene availability/revision at existing
 # boundaries. This is not a complete-assets/final-appearance readiness gate.
 const Support=preload("res://systems/native_data/native_client_support.gd")
+const Trace=preload("res://tools/alloy/work_trace.gd")
 const SceneHit=preload("res://systems/native_render/projectile_scene.gd")
 var _world: WeakRef
 var _world_id:=0
@@ -66,6 +67,10 @@ func _checked_world(revision: int=-1) -> Node:
 func _unavailable() -> Dictionary:
 	return {"available":false,"reason":_reason}
 
+static func _tile_read(field: String) -> void:
+	# Inherit the requesting actor and lifetime from motion.support.
+	Trace.event("motion.tile_read", -1, -1, -1, -1, field, "native_client_support_scene.gd:_tile", "read")
+
 func _tile(point: Vector3) -> Variant:
 	var owner: Node
 	if _reuse_tile_witness and _busy and _query_revision>=0:
@@ -84,21 +89,35 @@ func _tile(point: Vector3) -> Variant:
 	if owner==null: return _unavailable()
 	_stats.tile_queries+=1
 	var surface: Variant=owner.get(&"surface")
-	if not is_instance_valid(surface) or not surface.get(&"definition") is Dictionary:
+	if not is_instance_valid(surface):
 		_reason="Client support tile definition unavailable"; return _unavailable()
-	var definition: Dictionary=surface.get(&"definition")
-	if not definition.get("width") is int or not definition.get("height") is int or not definition.get("tiles") is Array:
+	var tracing := Trace.active
+	# Validate and use one snapshot of the direct terrain fields. Always
+	# read them again for the next tile, including a seam probe.
+	if tracing: _tile_read("definition")
+	var definition: Variant=surface.get(&"definition")
+	if not definition is Dictionary:
+		_reason="Client support tile definition unavailable"; return _unavailable()
+	if tracing: _tile_read("width")
+	var width: Variant=definition.get("width")
+	if not width is int:
 		_reason="Malformed client support tile definition"; return _unavailable()
-	var width: int=definition.width
-	var height: int=definition.height
+	if tracing: _tile_read("height")
+	var height: Variant=definition.get("height")
+	if not height is int:
+		_reason="Malformed client support tile definition"; return _unavailable()
+	if tracing: _tile_read("tiles")
+	var tiles: Variant=definition.get("tiles")
+	if not tiles is Array:
+		_reason="Malformed client support tile definition"; return _unavailable()
 	if width<=0 or height<=0 or point.x<0.0 or point.y<0.0 or point.x>width*10 or point.y>height*10:
 		return false
 	# Stock GetTile (0x1407db200) selects the first inclusive interval.
 	# The input is already Vector3 float32 and supported tile edges are exact.
 	var x:=maxi(0,ceili(point.x/10.0)-1)
 	var y:=maxi(0,ceili(point.y/10.0)-1)
-	var index:=y*width+x
-	if index<0 or index>=definition.tiles.size() or not definition.tiles[index] is Dictionary:
+	var index: int=y*width+x
+	if index<0 or index>=tiles.size() or not tiles[index] is Dictionary:
 		_reason="Client support tile slot not prepared"; return _unavailable()
 	return true
 

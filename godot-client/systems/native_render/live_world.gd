@@ -1277,13 +1277,22 @@ func set_creature_wind_mode(mode: int) -> void:
 # Only gameplay eligibility belongs here. CX samples the actual actor transform
 # and decides whether it moved far enough to produce a gust.
 func creature_wind_enabled(id: int, instance: Node3D) -> bool:
-	if not _creature_wind_configured or _creature_wind_mode == CreatureWind.OFF or instance.has_meta(GoreModel.UNLOADED):
+	if not _creature_wind_configured or _creature_wind_mode == CreatureWind.OFF:
 		return false
-	if _creature_wind_client_mode.is_valid() and int(_creature_wind_client_mode.call()) == 2:
+	# In player mode, unrelated actors cannot enable wind. The presenter
+	# still compares against the prior state and disables a former player.
+	if _creature_wind_mode == CreatureWind.PLAYER and id != controlled_id: return false
+	if Trace.active: Trace.event("wind.query", id, -1, -1, -1, "", "live_world.gd:creature_wind_enabled", "unloaded")
+	if instance.has_meta(GoreModel.UNLOADED):
 		return false
+	if _creature_wind_client_mode.is_valid():
+		if Trace.active: Trace.event("wind.query", id, -1, -1, -1, "", "live_world.gd:creature_wind_enabled", "client")
+		if int(_creature_wind_client_mode.call()) == 2: return false
 	if _creature_wind_mode == CreatureWind.PLAYER:
 		return id == controlled_id
-	return _creature_wind_visibility.is_valid() and int(_creature_wind_visibility.call(id, instance)) == 1
+	if not _creature_wind_visibility.is_valid(): return false
+	if Trace.active: Trace.event("wind.query", id, -1, -1, -1, "", "live_world.gd:creature_wind_enabled", "visibility")
+	return int(_creature_wind_visibility.call(id, instance)) == 1
 
 func _nonworld_alloy_item(object: Dictionary) -> bool:
 	return int(object.get("objectType", 0)) == 6 and get_meta(&"alloy_world_output", false) \
@@ -1864,11 +1873,13 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 		if not static_collision_index.entries.has(node_id) or static_collision_index.entries[node_id].pose!=instance.global_transform: static_collision_index.put(instance)
 	elif static_collision_index.entries.has(node_id): static_collision_index.erase(node_id)
 	if creature:
+		var scale_trace := Trace.begin("pose.scale", id, -1, -1, -1, "", "live_world.gd:apply_pose") if trace else 0
 		var transform_input: Variant = state.get("visualTransform")
 		if transform_input != null and get_meta(&"alloy_world_output", false):
 			instance.sync_creature_visual_scale(transform_input, null, _actor_visual_timer)
 		else:
 			instance.sync_creature_visual_scale(transform_input)
+		if scale_trace: Trace.end(scale_trace, "absent" if transform_input == null else "supplied")
 		var code:=int(movement.animation)
 		var playback_speed := 1.0
 		var gait: Dictionary = EMPTY
@@ -1912,14 +1923,22 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			var look_trace := Trace.begin("look.select", id, -1, -1, -1, "", "live_world.gd:_request_look") if trace else 0
 			_request_look(id, instance, state, movement)
 			if look_trace: Trace.end(look_trace, "checked")
-		if is_instance_valid(effects) and effects.casts!=null: effects.casts.observe(object,code)
+		if is_instance_valid(effects) and effects.casts!=null:
+			var cast_trace := Trace.begin("pose.cast", id, -1, -1, -1, "", "live_world.gd:apply_pose") if trace else 0
+			effects.casts.observe(object,code)
+			if cast_trace: Trace.end(cast_trace, "observed")
 		if is_instance_valid(effects) and effects.special_attacks!=null:
 			var special: Variant=effects.special_attacks
 			# A preceding synchronous combat cue can create a record, even
 			# for these rows. Read record and controlled ownership live.
 			if not wanted.get("remote_special_pose_inert",false) or id==controlled_id or special.records.has(id):
+				var special_trace := Trace.begin("pose.special", id, -1, -1, -1, "", "live_world.gd:apply_pose") if trace else 0
 				special.observe(object)
-		if is_instance_valid(effects) and effects.equipped_attacks!=null: effects.equipped_attacks.observe(object)
+				if special_trace: Trace.end(special_trace, "observed")
+		if is_instance_valid(effects) and effects.equipped_attacks!=null:
+			var equipment_trace := Trace.begin("pose.equipment", id, -1, -1, -1, "", "live_world.gd:apply_pose") if trace else 0
+			effects.equipped_attacks.observe(object)
+			if equipment_trace: Trace.end(equipment_trace, "observed")
 	elif int(object.objectType)==10 and instance.has_method("observe_door"):
 		instance.observe_door(state)
 	elif int(object.objectType)==9 and instance.has_method("observe_placeable"):

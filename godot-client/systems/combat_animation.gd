@@ -181,7 +181,9 @@ func _publish_pivot_pose(id: Variant) -> void:
 		actor[OWNED_PIVOT_YAW] = yaw if is_finite(yaw) else NAN
 
 func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, combat_mode: Variant = null, gait: Dictionary = NO_GAIT, path_tick_finished: bool = false) -> void:
+	var work := Trace.begin("animation.ensure", id, -1, -1, -1, "", "combat_animation.gd:base_frame") if Trace.active else 0
 	var s := ensure(id)
+	if work: Trace.end(work, "missing" if s.is_empty() else "ready")
 	if s.is_empty():
 		if is_instance_valid(rigs):
 			if animation != 9:
@@ -212,7 +214,9 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 	const Actor := preload("res://systems/native_render/actor_instance.gd")
 	var pivot: Variant = pivots.get(id)
 	var direct: bool = _direct_base and speed > 0.0 and base_profile == null and pivot is Node3D and pivot.get_script() == Actor
+	work = Trace.begin("animation.pivot", id, -1, -1, -1, "", "combat_animation.gd:base_frame") if Trace.active else 0
 	_publish_pivot_pose(id)
+	if work: Trace.end(work, "checked")
 	# Read the current admission after pivot publication. Ordinary observations
 	# carry a spent receipt, with no appearance cue or numeric pose to replay.
 	var receipt: Dictionary = actors[id].get("stock_admission", EMPTY_ACTOR)
@@ -522,9 +526,11 @@ func _play_ensured(s: Dictionary, id: int, animation: int, speed: float, loop: b
 	var zero_base := speed == 0.0 and not restart and _uses_body_rate(id)
 	if zero_base: speed = 1.0
 	var valid_speed := is_finite(speed) and speed > 0
+	var validation := Trace.begin("animation.validate", id, int(s.lifetime), -1, -1, "", "combat_animation.gd:_play_ensured") if Trace.active else 0
 	var can_play: bool = valid_speed and (
 		queued_base_pose or primary_checked or rigs.clip_length(id, animation, side) > 0 or
 		(rigs.has_method("has_animation_stop_replacement") and rigs.has_animation_stop_replacement(id, animation, side)))
+	if validation: Trace.end(validation, ("gait" if primary_checked else ("queue" if queued_base_pose else "lookup")) if can_play else "rejected")
 	if not can_play:
 		if Trace.active: Trace.event("animation.playback", id, int(s.lifetime), -1, -1, str(animation), "combat_animation.gd:_play_ensured", "rejected")
 		failure(id, "Original clip/speed unavailable for animation %s" % animation)
