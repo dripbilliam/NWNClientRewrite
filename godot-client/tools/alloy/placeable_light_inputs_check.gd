@@ -172,6 +172,45 @@ func _native() -> void:
 		and lamps._pending_lights.is_empty() and lamps.calls.is_empty(), "area teardown")
 	world.free()
 
+func _shared() -> void:
+	var lamps := Inputs.new()
+	var world := _world(lamps, _catalog())
+	await _drain(lamps)
+	_check(lamps.bind_alloy(GENERATION).is_empty(), "shared lamp binding")
+	var second := {"id":ID+1, "appearance":65536, "position":[0,0,0]}
+	lamps.receive_area([RECORD, second, {"id":ID+2, "appearance":2, "position":[0,0,0]}])
+	_publish(lamps, false, [AREA_CALL, ["light",ID+1,false,Vector3(1,2,3),AREA_CALL[4]]])
+	var first: Dictionary = lamps.configurations[ID]
+	var other: Dictionary = lamps.configurations[ID+1]
+	_check(not is_same(first.color, other.color) and not is_same(first.offset, other.offset)
+		and not lamps.configurations.has(ID+2), "shared appearance leaked mutable lamp data or missing row")
+	var fixed := {"id":ID+1, "areaId":AREA, "objectType":9, "lightState":second, "replicated":{"lightOn":true}}
+	lamps.receive([fixed])
+	_publish(lamps, false, [])
+	second.position[0] = 7
+	lamps.receive([fixed])
+	_publish(lamps, false, [["light",ID+1,false,Vector3(8,2,3),AREA_CALL[4]]])
+	# Updating either table must also invalidate a previous missing definition.
+	var colors: Dictionary = lamps.tables.lightcolor.duplicate(true)
+	colors.orderedRows[0].RED = "0.875"
+	lamps.requests[501] = "lightcolor"
+	lamps.prepared(501, {"value":colors})
+	var rgb := [0.875,0.5,1.0]
+	_publish(lamps, false, [["light",ID,false,Vector3(9,15,5),rgb], ["light",ID+1,false,Vector3(8,2,3),rgb]])
+	var places: Dictionary = lamps.tables.placeables.duplicate(true)
+	places.orderedRows[2].LightColor = "0"
+	lamps.requests[502] = "placeables"
+	lamps.prepared(502, {"value":places})
+	_publish(lamps, false, [["light",ID+2,false,Vector3.ZERO,rgb]])
+	# A live switch cannot mutate the stored area position. Removing the
+	# switch reveals the original point until the next area packet arrives.
+	lamps.receive([], [ID+1])
+	_publish(lamps, false, [["light",ID+1,false,Vector3(1,2,3),rgb]])
+	lamps.receive_area([RECORD, second])
+	_publish(lamps, false, [["unlight",ID+2], ["light",ID+1,false,Vector3(8,2,3),rgb]])
+	world.close()
+	world.free()
+
 func _missing_table() -> void:
 	var lamps := Inputs.new()
 	var world := _world(lamps, _catalog(true))
@@ -186,6 +225,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	await _native()
+	await _shared()
 	await _missing_table()
 	await process_frame
 	if not _failed: print("Alloy placeable light inputs verified")

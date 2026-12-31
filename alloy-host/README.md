@@ -87,7 +87,29 @@ The recorder tests exercised a late callback after object reuse, counters, priva
 
 **[Paired ice lookup experiment](../godot-client/tools/alloy/work_trace/README.md#expected-versus-observed-ice-lookups).** At `b95de766`, effect 465 sent the same texture twice per wizard. Placement and attachment caused 307 cold catalog calls and 300 warm. A single submission per owner required seven cold calls or zero warm. The extra 300 came from six resource checks on each of 50 already-bound mesh slots.
 
-**Programmed texture startup (#48).** NWNAnalog now keeps both gameplay callbacks and lets the initial attachment reuse the successful placement submission during that same start. Both cache orders matched the control at seven cold and zero warm. Bridge calls fell from 60 to 30 and native replacements from 22 to 11. Restoring the appearance between callbacks forced a new write. Later selection and same-node native readmission each triggered the expected 150 catalog checks on one wizard. Staged and packed character assembly passed with real CX texture and restoration checks. The original 299 host checks and 182 lifecycle comparisons passed. No CX or Rust changes. These headless tests measure work at startup. They provide no live frame-time estimate.
+**Programmed texture startup (#48).** At `136ac38a`, NWNAnalog kept both gameplay callbacks and let the initial attachment reuse the successful placement submission during that same start. Both cache orders matched the control at seven cold and zero warm. Bridge calls fell from 60 to 30 and native replacements from 22 to 11. Restoring the appearance between callbacks forced a new write. Later selection and same-node native readmission each triggered the expected 150 catalog checks on one wizard. Staged and packed character assembly passed with real CX texture and restoration checks. The original 299 host checks and 182 lifecycle comparisons passed. No CX or Rust changes. These headless tests measure work at startup. They provide no live frame-time estimate.
+
+### December 31 effect and lighting counts
+
+These [headless checks](../godot-client/tools/alloy/work_trace/README.md#effect-and-lighting-counts) use installed v0.18.6 assets and CX. The control used the NWNAnalog scripts at `136ac38a` with the same test fixtures and count markers. The checks match individual effect serials and lamp IDs as well as total work.
+
+| Controlled event | Counted work | Previous | Expected | Observed |
+| --- | --- | ---: | ---: | ---: |
+| Two wizards receive ice | Texture replacement calls across the bridge | 30 | 11 | 11 |
+| Seven updates of eight shields on two hands | Rig searches | 56 | 14 | 14 |
+| Same seven updates | Native effect poses | 48 | 25 | 25 |
+| Four beam updates | Poses / endpoint bindings | 4 / 4 | 2 / 3 | 2 / 3 |
+| 32 unchanged blackout updates | View-light calls / selection calls | 32 / 32 | 0 / 0 | 0 / 0 |
+| 48 lamps sharing one appearance, one switch | Lamp plans evaluated | 290 | 50 | 50 |
+| Same lamp sequence | Appearance definitions resolved | 290 | 1 | 1 |
+
+The actor plan already identifies the 19 grafts that CX processes with their roots. All 11 native replacements remain. Restoration still sends all 30 bitmap and palette inputs. The paired cold and warm catalog counts remain seven and zero.
+
+Only effects sharing a physical node within one synchronous update share its lookup. Every effect still checks its own pose. Replacing a chest no longer resends eight unrelated shields. Replacing a wizard rebinds that wizard's four shields. Replacing the far end of a beam rebinds just that reference. CX still owns the actual attachments and transforms.
+
+View lights retain native curve validation. Recreating the selected light's owner replays membership and selection. Live switches update a copy of the ordered static lamp map. Changed area packets or tables invalidate the saved static plans. The native lamp checks saw 48 adds, one removal, one add and 48 final removals. The lamp sequence still walks the map to compare placements and manage pending work.
+
+All 23 controlled updates passed. The old scripts failed the new expectations. The existing installed prop light, caster, staged and packed effects, fog, vision and attachment checks also passed. These are counts of specific operations. No live frame times, GPU savings or comparison with stock NWN were measured in this batch.
 
 ### December 31 actor worker scaling
 

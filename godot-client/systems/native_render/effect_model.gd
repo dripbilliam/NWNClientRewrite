@@ -122,8 +122,11 @@ func reference_binding_signature() -> Array:
 
 # A staged or withdrawn actor is never a world-space effect. Wait until the
 # presenter has admitted this exact physical owner, even across reuse of an ID.
-func _parent_part(node: Node3D, presenter) -> Array:
+func _parent_part(node: Node3D, presenter, resolved: Variant = null) -> Array:
 	if not is_instance_valid(node) or not node.is_inside_tree(): return []
+	if resolved != null:
+		var known: Variant = resolved.get(node)
+		if known != null: return known
 	var owner: Node = node
 	while owner != null and not owner.has_meta(&"world_object_id") and not owner.has_meta(&"visual_model_id"):
 		owner = owner.get_parent()
@@ -139,12 +142,15 @@ func _parent_part(node: Node3D, presenter) -> Array:
 		var rig: Dictionary = rigs.entities.get(id, NO_RIG)
 		if rig.is_empty(): return []
 		var nodes: Array = rig.nodes
+		if Trace.active: Trace.event("effect.anchor_scan", -1, -1, -1, -1, str(id), "effect_model.gd:_parent_part", "searched")
 		var index := nodes.find(node)
 		if index < 0: return []
 		var pieces: Array = rig.model_parts
 		for piece in pieces.size():
 			if pieces[piece].has(index):
-				return [id, piece, 0, str(rig.authored_names[index])]
+				var binding := [id, piece, 0, str(rig.authored_names[index])]
+				if resolved != null: resolved[node] = binding
+				return binding
 		return []
 	return [id, 0, 0, str(node.get_meta(&"native_part_name", "root"))]
 
@@ -156,8 +162,7 @@ func _publish_pose(target: Array, shown: bool, revision: int, presenter = null) 
 	if _last_attachment != attachment:
 		var trace := 0
 		if Trace.active:
-			# Only a revision-only change proves the unrelated removal caused
-			# this submission. Never attribute a changed transform to it.
+			# Never attribute a changed transform to an owner withdrawal.
 			if presenter is Object and presenter.has_method("trace_effect_revision") and not _last_attachment.is_empty() \
 					and revision > _last_attachment[6] and _last_attachment.slice(0, 6) == attachment.slice(0, 6):
 				presenter.trace_effect_revision(_last_attachment[6], revision)
@@ -173,12 +178,19 @@ func _publish_pose(target: Array, shown: bool, revision: int, presenter = null) 
 		Trace.event("effect.pose", -1, -1, -1, -1, str(serial), "effect_model.gd:_publish_pose", "unchanged")
 	return ""
 
-func publish(presenter) -> String:
+func publish(presenter, resolved: Variant = null) -> String:
 	if retired or generation < 0: return ""
-	var target := _parent_part(anchor_node, presenter) if _attached else UNBOUND
-	var end := _parent_part(_reference, presenter) if is_instance_valid(_reference) else UNBOUND
+	var target := _parent_part(anchor_node, presenter, resolved) if _attached else UNBOUND
+	var end := _parent_part(_reference, presenter, resolved) if is_instance_valid(_reference) else UNBOUND
 	var shown := visible and not target.is_empty() and not end.is_empty()
-	var revision: int = presenter.placement_revision if _attached or is_instance_valid(_reference) else 0
+	var revision: int = presenter.placement_revision if shown and (_attached or is_instance_valid(_reference)) else 0
+	# CX releases riders and beam references only on their own parent's
+	# withdrawal. Check both admissions even if their node IDs did not change.
+	if revision > 0 and not _last_attachment.is_empty() and revision > _last_attachment[6] \
+			and not presenter.effect_owner_replaced(_last_attachment[6], target[0]):
+		if is_instance_valid(_reference) and presenter.effect_owner_replaced(_last_attachment[6], end[0]):
+			_reference_changed = true
+		_last_attachment[6] = revision
 	var placement := _publish_pose(target if shown else UNBOUND, shown, revision, presenter)
 	if not placement.is_empty(): return placement
 	if shown and not _reset_world.is_empty():

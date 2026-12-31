@@ -13,12 +13,12 @@ PATHS = {1: "Single", 2: "Normal", 3: "Intervening restore", 4: "Later reattach"
 FIELDS = ("publish", "bridge", "replace", "material", "txi", "format", "location")
 
 
-def predict(inputs, phase, cold, baseline=False):
+def predict(inputs, phase, cold, baseline=False, per_piece=False):
     # Both gameplay callbacks survive. Only an uninterrupted initial
     # attachment can use the successful placement's native submission.
     if phase in (212, 222) and not baseline:
         return (1, 0, 0, 0, 0, 0, 0)
-    # Each primary input goes through the bridge. CX traverses grafts itself.
+    # One call per independent root. CX traverses its admitted grafts.
     # One cold offer resolves the material and TXI, tests four formats and
     # locates the winning TGA. Already-overridden slots revalidate their
     # source independently. They share the cached negative material result.
@@ -26,11 +26,12 @@ def predict(inputs, phase, cold, baseline=False):
     # replays the active effect, so the same override is already installed.
     checks = inputs["visible"] + inputs["hidden"] if phase in (212, 222, 411, 512) else 0
     resolutions = checks + int(cold)
-    return (1, inputs["owner"] + inputs["graft"], inputs["owner"],
+    calls = inputs["owner"] + (inputs["graft"] if baseline or per_piece else 0)
+    return (1, calls, inputs["owner"],
             int(cold), resolutions, 4 * resolutions, resolutions)
 
 
-def read_trial(path, baseline=False):
+def read_trial(path, baseline=False, per_piece=False):
     with capture(path) as (db, info):
         header = info["header"]
         require(header["mode"] == "counters" and info["closed"] and not info["truncated"]
@@ -48,7 +49,7 @@ def read_trial(path, baseline=False):
         rows = []
         for phase in phases:
             actor = PASSES[phase]
-            expected = predict(inputs[actor], phase, phase == phases[0], baseline)
+            expected = predict(inputs[actor], phase, phase == phases[0], baseline, per_piece)
             obs = Counter()
             for e in db.execute("SELECT * FROM events WHERE source=?", (phase,)):
                 op, result, n = e["op"], e["result"], e["count"]
@@ -125,9 +126,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("traces", nargs=2, type=Path)
     parser.add_argument("--baseline", action="store_true", help="validate pre-fix captures without reattachment cases")
+    parser.add_argument("--per-piece", action="store_true", help="validate captures from 136ac38a before graft filtering")
     args = parser.parse_args()
     try:
-        text, ok = report([read_trial(p, args.baseline) for p in args.traces])
+        text, ok = report([read_trial(p, args.baseline, args.per_piece) for p in args.traces])
         print(text)
         if not ok:
             parser.exit(1, "Unexpected work in one or more phases.\n")

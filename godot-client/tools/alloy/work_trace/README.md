@@ -92,7 +92,7 @@ The first cold submission resolves the material, sidecar, four candidate image f
 
 [VisualWorld._begin](../../../systems/visual_world.gd) still starts the runtime and selects attachments. [EffectWorld](../../../systems/native_render/effect_world.gd) updates both program activations and signals the [presenter](../live_world.gd) twice. Only a successful first submission during this start can satisfy the initial attachment. A different program, actor profile, presenter, model, key, placement revision, texture or intervening write requires another submission. The receipt expires at selection. Nothing is cached across starts.
 
-For each actor the presenter sends 15 model indices once. The host leaves graft traversal to CX. There are five and six independent roots. Thus the pair now requires 30 bridge calls and 11 CX replacements, down from 60 and 22. In v0.18.6, `Alloy/Seam/ObjectTex.cs` lines 71–77 and 141–155 walk 25 eligible mesh slots per actor, including 11 non-rendering robe meshes. When the override is already present, `SourceChanged` and `LocateFor` in `Alloy/Db/TexRegistry.Load.cs` and `Winner` in `Alloy/TexLoad.cs` check the resource again. Each slot needs one TXI request, four format probes and one TGA location. The duplicate cost 2 × 25 × 6 = 300 catalog calls.
+At `136ac38a`, the presenter sent 15 model indices per actor. The host returned immediately for 19 grafts. The presenter now uses the successfully admitted plan and sends only the five and six independent roots. Together these require 11 bridge calls and 11 CX replacements, down from 30 and 11. Restoring bitmaps and palettes still visits all 30 pieces. In v0.18.6, `Alloy/Seam/ObjectTex.cs` lines 71–77 and 141–155 walk 25 eligible mesh slots per actor, including 11 non-rendering robe meshes. When the override is already present, `SourceChanged` and `LocateFor` in `Alloy/Db/TexRegistry.Load.cs` and `Winner` in `Alloy/TexLoad.cs` check the resource again. Each slot needs one TXI request, four format probes and one TGA location. The duplicate cost 2 × 25 × 6 = 300 catalog calls.
 
 The source IDs below identify test actions. Each trace keeps the actual actor and lifetime separately.
 
@@ -101,7 +101,26 @@ The source IDs below identify test actions. Each trace keeps the actual actor an
 - 411 selects the effect again after detachment. This must trigger all 150 source checks for one wizard.
 - 511 and 512 remove and readmit the CX actor while keeping the same gameplay node. Admission replays the texture. Attachment must still reach CX and perform 150 source checks.
 
-Run `py -3.12 ice_lookup.py first.jsonl second.jsonl` in this folder to compare saved trials. Use `--baseline` only for the original six-callback recordings. Unexpected order, lost events or a mismatch in any callback's predicted work fails the check.
+Run `py -3.12 ice_lookup.py first.jsonl second.jsonl` in this folder to compare saved trials. Use `--baseline` for the original six-callback recordings or `--per-piece` for recordings made at `136ac38a`. Unexpected order, lost events or a mismatch in any callback's predicted work fails the check.
+
+## Effect and lighting counts
+
+To include the two additional headless trials, supply installed DensePerf area headers. From the repository root run the following with the same game and build as above.
+
+```powershell
+$areas = Join-Path $buildRoot '.cache/host-session/work-areas.json'
+node godot-client/tools/alloy/weather_inputs.mjs --install $gameRoot --dense .cache/alloy-host/denseperf/modules/DensePerf.mod --output $areas
+pwsh -File godot-client/tools/alloy/work_trace/check-ice.ps1 -BuildRoot $buildRoot -Install $gameRoot -WindowAreas $areas
+```
+
+[Publication counts](publication_counts.py) checks each update against the following inputs before reporting totals. It fails on missing or repeated updates, an incomplete trace, extra work or missing work. To compare two saved counter files, run `py -3.12 publication_counts.py effects.jsonl lights.jsonl`. Use `--baseline` only for `136ac38a` with the same fixtures and the trace markers for lamp plans, lamp definitions and rig searches.
+
+- [Effect and lamp fixture](../publication_count_check.gd) gives each wizard four independent shields on one hand. Each pass should search two rig nodes, check eight poses and submit only the changed poses. Recreating the chest affects neither hand. Recreating one wizard affects four shields. A scale change affects just its own shield. A beam needs one new reference when only its far endpoint returns, and a pose and reference when its caster returns.
+- All 48 lamps share appearance 267. One definition lookup serves all placements until either table changes. Switching lamp 10000 off and on must withdraw and add just that lamp. The initial 48 plans and two later enabled switch inputs account for 50 plan evaluations. All 48 IDs must be removed at teardown.
+- [Blackout fixture](../light_publication_check.gd) checks 32 unchanged syncs, withdrawal of a different actor and readmission of the actual light owner. Only first use and owner replacement need both a view-light submission and a selection. The inherited check verifies CX fog, visibility and light state. Curve-backed lights retain host validation.
+- Each test update has a unique marker ID. Calls with their own entity inherit this marker as source. Other calls inherit it as entity. Pose serials, lamp IDs, rig owners and the selected actor are checked individually. The synthetic markers are local to these tests.
+
+These counters measure specific work in controlled updates. They do not measure live frame time or GPU cost.
 
 ## Optional NWNAnalog Tracy client
 

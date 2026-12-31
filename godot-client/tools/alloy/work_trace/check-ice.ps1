@@ -3,7 +3,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$BuildRoot,
-    [Parameter(Mandatory)][string]$Install
+    [Parameter(Mandatory)][string]$Install,
+    # Include the effect and lighting trials when given the exported DensePerf headers.
+    [string]$WindowAreas
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../../../..").Path
@@ -22,9 +24,17 @@ if ((& "$root/alloy-host/updates/client-build.ps1" -Stage $run) -cne $receipt) {
 $runtime = Get-Content "$root/godot-client/tools/alloy/gui-runtime.json" -Raw | ConvertFrom-Json
 $godot = Join-Path "$root/godot-client" $runtime.relative
 if ((Get-FileHash -LiteralPath $godot).Hash -ne $runtime.sha256) { throw 'Unexpected Godot runtime.' }
-foreach ($relative in $test,'tools/alloy/work_trace_host_check.gd','tools/alloy/program_texture_check.gd',
+$cases = @('control','natural')
+$scripts = @($test,'tools/alloy/work_trace_host_check.gd','tools/alloy/program_texture_check.gd',
          'tools/alloy/live_world.gd','systems/visual_runtime.gd','systems/visual_world.gd',
-         'systems/native_render/live_world.gd','systems/native_render/effect_world.gd') {
+         'systems/native_render/live_world.gd','systems/native_render/effect_world.gd',
+         'systems/native_render/effect_model.gd','systems/native_render/placeable_lights.gd')
+if ($WindowAreas) {
+    $areas = (Resolve-Path -LiteralPath $WindowAreas).Path
+    $cases += 'publication_count_check','light_publication_check'
+    $scripts += 'tools/alloy/publication_count_check.gd','tools/alloy/light_publication_check.gd','tools/alloy/blind_lights_check.gd'
+}
+foreach ($relative in $scripts) {
     $staged = [IO.File]::ReadAllText("$project/$relative").ReplaceLineEndings()
     $source = [IO.File]::ReadAllText("$root/godot-client/$relative").ReplaceLineEndings()
     if ($staged -cne $source) {
@@ -32,7 +42,18 @@ foreach ($relative in $test,'tools/alloy/work_trace_host_check.gd','tools/alloy/
     }
 }
 
-$traces = foreach ($order in 'control','natural') {
+$traces = foreach ($order in $cases) {
+    $script = $test
+    $marker = 'ICE shared pair verified'
+    $owner = 'CX actor texture ownership verified'
+    if ($order -eq 'publication_count_check') {
+        $script = "tools/alloy/$order.gd"
+        $marker = 'Publication counts verified'
+    } elseif ($order -eq 'light_publication_check') {
+        $script = "tools/alloy/$order.gd"
+        $marker = 'Light publication counts verified'
+        $owner = 'Alloy installed blackout ownership verified'
+    }
     $id = [guid]::NewGuid().ToString('N')
     $profile = "$hostData/profile-checks/$id"
     [void][IO.Directory]::CreateDirectory($profile)
@@ -46,9 +67,10 @@ $traces = foreach ($order in 'control','natural') {
     $start.Environment['NWNANALOG_ALLOY_OFFSCREEN_PROFILE_ID'] = $id
     $start.Environment['NWNANALOG_CATALOG_TEST_INSTALL'] = $game
     $start.Environment['NWNANALOG_WORK_TRACY'] = '0'
+    if ($order -eq 'light_publication_check') { $start.Environment['NWNANALOG_WINDOW_AREAS'] = $areas }
     foreach ($key in 'APPDATA','LOCALAPPDATA','USERPROFILE') { $start.Environment[$key] = $profile }
     foreach ($arg in '--headless','--audio-driver','Dummy','--path',$project,'--no-header',
-             '--log-file',"$profile/godot.log",'--script',"res://$test",'--','--skins') {
+             '--log-file',"$profile/godot.log",'--script',"res://$script",'--','--skins') {
         $start.ArgumentList.Add($arg)
     }
     if ($order -eq 'natural') { $start.ArgumentList.Add('--natural-first') }
@@ -61,7 +83,7 @@ $traces = foreach ($order in 'control','natural') {
         $log = $stdout.Result + $stderr.Result
         [IO.File]::WriteAllText("$profile/fixture.log", $log)
         if ($child.ExitCode -or $log -match 'SCRIPT ERROR:|ERROR:|Unhandled exception' -or
-            $log -notmatch 'ICE shared pair verified' -or $log -notmatch 'CX actor texture ownership verified' -or
+            $log -notmatch $marker -or $log -notmatch $owner -or
             $log -notmatch 'Installed actor pose gameplay verified') { throw "Check $profile/fixture.log" }
         $file = @(Get-ChildItem "$hostData/logs" -Filter "work-*-$($child.Id)-*.jsonl" |
             Where-Object { $_.Name -notin $before })
@@ -69,5 +91,9 @@ $traces = foreach ($order in 'control','natural') {
         $file[0].FullName
     } finally { $child.Dispose() }
 }
-& py -3.12 -B "$PSScriptRoot/ice_lookup.py" @traces
+& py -3.12 -B "$PSScriptRoot/ice_lookup.py" $traces[0] $traces[1]
 if ($LASTEXITCODE) { throw 'Ice lookup validation failed.' }
+if ($WindowAreas) {
+    & py -3.12 -B "$PSScriptRoot/publication_counts.py" $traces[2] $traces[3]
+    if ($LASTEXITCODE) { throw 'Effect or lighting count validation failed.' }
+}

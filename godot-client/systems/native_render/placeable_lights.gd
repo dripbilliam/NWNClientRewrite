@@ -3,11 +3,16 @@ extends Node
 # The area packet's light list is independent of the ordinary static geometry.
 const Assets=preload("res://systems/native_data/asset_service.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
+const Trace := preload("res://tools/alloy/work_trace.gd")
 var assets
 var world
 var tables: Dictionary={}
+# The two installed tables are published together for this area's lamps.
+# Only their parsed rows are shared. Each lamp retains its own placement.
+var _definitions: Dictionary[int, Dictionary] = {}
 var requests: Dictionary={}
 var area_records: Dictionary={}
+var _area_plans: Variant = null
 var objects: Dictionary={}
 var configurations: Dictionary={}
 # Each changed server ID waits until CX accepts its current lamp input.
@@ -26,6 +31,7 @@ static func number(source: Dictionary,key: String,fallback: float) -> float:
 	var text:=str(source.get(key,"****"))
 	return float(text) if text.is_valid_float() else fallback
 static func definition(placeables: Dictionary,colours: Dictionary,appearance: int) -> Dictionary:
+	if Trace.active: Trace.event("lamp.definition", -1, -1, -1, -1, str(appearance & 65535), "placeable_lights.gd:definition", "resolved")
 	var source:=row(placeables,appearance&65535)
 	var colour:=str(source.get("LightColor","****"))
 	# A successful numeric zero is a colour-table row, never an off flag.
@@ -44,7 +50,10 @@ func receive_area(lights: Array) -> void:
 	var next: Dictionary={}
 	for light in lights:
 		if light is Dictionary and light.has_all(["id","appearance","position"]): next[int(light.id)]=light
-	if next!=area_records: area_records=next.duplicate(true); dirty=true
+	if next != area_records:
+		area_records = next.duplicate(true)
+		_area_plans = null
+		dirty = true
 func receive(values: Array,deleted: Array=[],full: bool=false) -> void:
 	if closed:return
 	if full and not objects.is_empty():
@@ -63,33 +72,54 @@ func prepared(id: int,result: Dictionary) -> void:
 	var name: String=requests[id]; requests.erase(id)
 	if not str(result.get("error","")).is_empty(): errors.append({"resource":name,"error":result.error}); return
 	tables[name]=result.value
+	_definitions.clear()
+	_area_plans = null
 	dirty=true
+
+func _lamp_plan(id: int, appearance: int, dynamic: bool, position: Variant = null) -> Dictionary:
+	if Trace.active: Trace.event("lamp.plan", id, -1, -1, -1, "", "placeable_lights.gd:plans", "planned")
+	var key := appearance & 65535
+	var row_data: Variant = _definitions.get(key)
+	if row_data == null:
+		row_data = definition(tables.get("placeables", {}), tables.get("lightcolor", {}), key)
+		if tables.has_all(["placeables", "lightcolor"]): _definitions[key] = row_data
+	if row_data.is_empty(): return row_data
+	var old: Variant = configurations.get(id)
+	if old != null and old.appearance == key and old.dynamic == dynamic \
+			and (dynamic or old.position == position) and old.colour_row == row_data.colour_row \
+			and old.color == row_data.color and old.offset == row_data.offset:
+		return old
+	var plan: Dictionary = row_data.duplicate(true)
+	plan.dynamic = dynamic
+	# Received fixed light rows can be mutated in place by the next delta.
+	if not dynamic: plan.position = position.duplicate()
+	return plan
+
 func plans() -> Dictionary:
-	var result: Dictionary={}
-	for id in area_records:
-		var light: Dictionary=area_records[id]
-		var plan:=definition(tables.get("placeables",{}),tables.get("lightcolor",{}),int(light.appearance))
-		if plan.is_empty():continue
-		plan.position=light.position; plan.dynamic=false; result[id]=plan
+	# Area records belong to our private copy of the last area packet.
+	# A live switch may mask one of them, but cannot edit that packet.
+	var result: Dictionary
+	if _area_plans == null:
+		result = {}
+		for id in area_records:
+			var light: Dictionary = area_records[id]
+			var plan := _lamp_plan(id, int(light.appearance), false, light.position)
+			if not plan.is_empty(): result[id] = plan
+		if tables.has_all(["placeables", "lightcolor"]): _area_plans = result.duplicate()
+	else:
+		result = _area_plans.duplicate()
 	for id in objects:
 		var object: Dictionary=objects[id]; var state: Dictionary=object.get("replicated",{})
 		if not state.has("lightOn"):continue
 		# Original placeable add/update BOOL explicitly creates/removes this Gob.
 		if not state.lightOn: result.erase(id); continue
 		var fixed: Dictionary=object.get("staticState",object.get("lightState",{}))
-		var plan:=definition(tables.get("placeables",{}),tables.get("lightcolor",{}),int(state.get("appearance",fixed.get("appearance",-1))))
-		if plan.is_empty():result.erase(id);continue
-		# A 4/5 switch on a fixed 4/1 lamp doesn't introduce a replicated
-		# placement. Re-enable it at the server's original world position
-		# even if there is no dynamic model to attach to.
-		if not state.has("position") and not state.has("appearance") and fixed.has("position"):
-			plan.position=fixed.position
-			plan.dynamic=false
-			result[id]=plan
-			continue
-		# CX already owns the root pose. A light-only state update does not
-		# require or resubmit that pose, and motion cannot recreate the lamp.
-		plan.dynamic=true; result[id]=plan
+		# Fixed switches retain their area position. Dynamic lamps ride the
+		# admitted CX model and need no world position on a pose change.
+		var dynamic := state.has("position") or state.has("appearance") or not fixed.has("position")
+		var plan := _lamp_plan(id, int(state.get("appearance", fixed.get("appearance", -1))), dynamic, fixed.get("position"))
+		if plan.is_empty(): result.erase(id)
+		else: result[id] = plan
 	return result
 func bind_alloy(generation: int) -> String:
 	if closed or generation < 0 or _alloy_generation >= 0 or not _alloy_world() or world.generation != generation:
@@ -182,6 +212,8 @@ func close() -> void:
 	closed=true;set_process(false)
 	if is_instance_valid(assets):assets.close()
 	if _alloy_generation >= 0: unbind_alloy(_alloy_generation)
+	_definitions.clear()
+	_area_plans = null
 	configurations.clear();requests.clear();_pending_lights.clear()
 	area_records.clear();objects.clear();tables.clear();world=null
 func _exit_tree() -> void:close()

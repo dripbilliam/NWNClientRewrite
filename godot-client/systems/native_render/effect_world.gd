@@ -1274,9 +1274,12 @@ func sync_effect_models(ticket: int, presenter) -> String:
 			var fade_trace := _trace_model("effect.done_fade", models[id], "effect_world.gd:sync_effect_models") if Trace.active else 0
 			instance.done_fade.emit()
 			if fade_trace: Trace.end(fade_trace, "consumed")
+	# Fade callbacks above can change attachments. Within this synchronous
+	# publication pass, models on the same physical node share its rig lookup.
+	var resolved: Variant = {} if models.size() > 1 else null
 	for record in models.values():
 		var trace := _trace_model("effect.publish", record, "effect_world.gd:sync_effect_models") if Trace.active else 0
-		var error: String = record.model.publish(presenter)
+		var error: String = record.model.publish(presenter, resolved)
 		if trace: Trace.end(trace, "checked" if error.is_empty() else "failed")
 		if not error.is_empty(): return "%s/%d • %s" % [record.resource, record.effect, error]
 	return ""

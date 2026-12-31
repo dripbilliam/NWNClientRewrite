@@ -71,7 +71,9 @@ var _placed: Dictionary[int, int] = {}
 # A withdrawn CX parent can be readmitted with the same node and network ID.
 var placement_revision := 0
 var _texture_write_serial := 0
-# Removing an unrelated parent can force every attached effect to republish.
+# Only live owners have an admission stamp. Removing an unrelated object
+# leaves a rider's parent and its optional beam endpoint intact.
+var _admitted_at: Dictionary[int, int] = {}
 # Keep only numbers for tracing. The desired row may already be a replacement
 # when a previous physical owner is released.
 var _trace_lifetimes: Dictionary[int, int] = {}
@@ -85,7 +87,8 @@ var _highlight_inputs: Dictionary[int, Array] = {}
 var _area_wind_signature: Array = []
 var _placeable_lights
 var _transition_targets
-var _view_lights: Dictionary[int, bool] = {}
+var _view_lights: Dictionary[int, Dictionary] = {}
+var _selected_view_light := 0
 var _vision_effect := 0
 var _focus_color: Array[Vector3] = [Vector3.ZERO]
 
@@ -1261,6 +1264,9 @@ func _trace_withdrawal(id: int, owner: int, life: int, site: String) -> void:
 	_trace_removed_life = life
 	Trace.event("placement.invalidate", id, life, id, life, str(placement_revision), site, "invalidated")
 
+func effect_owner_replaced(previous: int, id: int) -> bool:
+	return _admitted_at.get(id, 0) > previous
+
 func trace_effect_revision(previous: int, revision: int) -> void:
 	# Multiple withdrawals may share a frame. Preserve the exact range and
 	# only name a direct source if this effect crossed a single withdrawal.
@@ -1278,6 +1284,7 @@ func _unplace(id: int) -> bool:
 	if not _accept(ClassDB.class_call_static(BACKEND, &"remove", _generation, id)): return false
 	_highlight_inputs.erase(id)
 	_placed.erase(id)
+	_admitted_at.erase(id)
 	_placement_declarations.erase(id)
 	placement_revision += 1
 	if Trace.active or not _trace_lifetimes.is_empty(): _trace_withdrawal(id, owner, life, "live_world.gd:_unplace")
@@ -1304,6 +1311,7 @@ func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	var result: String = ClassDB.class_call_static(BACKEND, &"remove_actor", _generation, id)
 	_highlight_inputs.erase(id)
 	_actors.erase(id)
+	_admitted_at.erase(id)
 	placement_revision += 1
 	if Trace.active or not _trace_lifetimes.is_empty(): _trace_withdrawal(id, owner, life, "live_world.gd:_remove_actor")
 	var world = instance_from_id(_owner_id)
@@ -1819,7 +1827,9 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 					int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms))
 		if trace: Trace.end(trace, "created" if accepted else "failed")
 		if not accepted: return false
-		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs}
+		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs,
+				"pieces": plan}
+		_admitted_at[id] = placement_revision
 		if Trace.active: _trace_lifetimes[_actors[id].owner] = life
 		if _creatures[id] == 5 and not _sync_actor_wind(world, id, instance): return false
 		if _creatures[id] == 5 and not _plate_height(id, 5, instance, float(plan[0].get("scale", 1.0))): return false
@@ -1873,7 +1883,12 @@ func _publish_program_texture(world, id: int, model: Node3D, restore: bool, text
 			if not _accept(ClassDB.class_call_static(BACKEND, &"restore_actor_texture", _generation, id, index,
 					piece.get("bitmap", ""), int(piece.get("is_plt", false)))): return false
 	if not texture.is_empty():
+		# Successful admission proves every graft belongs to the root.
+		# Leave restoration above intact for individual bitmaps and palettes.
+		var admitted: Array = _actors[id].pieces if actor else []
+		var covers_grafts: bool = actor and indices[0] == 0 and admitted.size() == model.model_names.size()
 		for index: int in indices:
+			if covers_grafts and index > 0 and index < admitted.size() and admitted[index].get("graft", false): continue
 			if not _accept(ClassDB.class_call_static(BACKEND, &"replace_actor_texture", _generation, id, index, texture)): return false
 	return true
 
@@ -1975,7 +1990,9 @@ func _sync_props(world) -> bool:
 		var life := Lifetime.native_life(world.desired[id].object) if Trace.active else -1
 		if not _publish_prop(id, world.desired[id], instance): return false
 		if Trace.active and owns_prop(id, instance): _trace_lifetimes[instance.get_instance_id()] = life
-		if initial and owns_prop(id, instance) and not _resume_program_texture(world, id, instance): return false
+		if initial and owns_prop(id, instance):
+			_admitted_at[id] = placement_revision
+			if not _resume_program_texture(world, id, instance): return false
 	return true
 
 func _sample_presented_focus(world, submitted_generation: int, submitted_id: int) -> bool:
@@ -1996,7 +2013,7 @@ func _sync_blind_lights(world) -> bool:
 	var active: Dictionary = world.effects.alloy_view_lights if is_instance_valid(world.effects) else {}
 	if active.is_empty() and _view_lights.is_empty(): return true
 	var selected := 0
-	var live: Dictionary[int, bool] = {}
+	var live: Dictionary[int, Dictionary] = {}
 	for effect: int in active:
 		var runtime = active[effect]
 		var attached := bool(runtime.state.attached114)
@@ -2005,13 +2022,22 @@ func _sync_blind_lights(world) -> bool:
 		var owner: Node3D = world.instances.get(id)
 		if not owns_actor(id, owner) and not owns_prop(id, owner): continue
 		var program: Dictionary = runtime.definition.alloy_view_programs[runtime.current_program()]
-		var view: Dictionary = runtime.definition.hosts[str(id)]
-		var offset: Vector2 = runtime.type4_offset(view)
-		if not _accept(ClassDB.class_call_static(BACKEND, &"view_light", _generation, id, effect, program.id,
-				program.resource, program.string.param1.value, program.float.param2.value,
-				runtime._slot_anchor(view, 0), runtime.type4_head(view), offset.x, offset.y, int(attached), runtime)):
-			return false
-		live[effect] = true
+		# A program row is immutable. CX owns its clip and attachment after
+		# admission. Curve-backed lights still need the host's RequireValid.
+		var prior: Variant = _view_lights.get(effect)
+		var admission: int = _admitted_at[id]
+		var changed: bool = prior == null or prior.id != id or prior.admission != admission \
+				or prior.runtime != runtime.get_instance_id() or prior.attached != attached \
+				or not is_same(prior.program, program)
+		if changed or runtime.definition.has("effect_channels"):
+			var view: Dictionary = runtime.definition.hosts[str(id)]
+			var offset: Vector2 = runtime.type4_offset(view)
+			if not _accept(ClassDB.class_call_static(BACKEND, &"view_light", _generation, id, effect, program.id,
+					program.resource, program.string.param1.value, program.float.param2.value,
+					runtime._slot_anchor(view, 0), runtime.type4_head(view), offset.x, offset.y, int(attached), runtime)):
+				return false
+		live[effect] = {"id":id, "admission":admission, "runtime":runtime.get_instance_id(),
+				"program":program, "attached":attached} if changed else prior
 		if attached and id == world.controlled_id:
 			# The darkness gate (param5) and blackout (param6) are independent.
 			if runtime.state.field110: _vision_effect = effect
@@ -2019,8 +2045,13 @@ func _sync_blind_lights(world) -> bool:
 	for effect: int in _view_lights:
 		if not live.has(effect) and not _accept(ClassDB.class_call_static(BACKEND, &"remove_view_light", _generation, effect)):
 			return false
+	# A replacement parent retires its CX light even when the gameplay
+	# effect ID survives. Re-select its new Gob after a successful rebind.
+	var reselect := selected != _selected_view_light or (selected != 0 and not is_same(live[selected], _view_lights.get(selected)))
+	if reselect and not _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected)): return false
+	_selected_view_light = selected
 	_view_lights = live
-	return _accept(ClassDB.class_call_static(BACKEND, &"blind_lights", _generation, selected))
+	return true
 
 func _release_hud_strips(ui, suspend := false, minimized_owner := -1) -> String:
 	if not is_instance_valid(ui) or not ui.alloy_party or not is_instance_valid(ui.desktop): return ""
@@ -2565,12 +2596,14 @@ func retire(owner: Node = null) -> void:
 	_placeable_lights = null
 	for id in _placed: _unbind_prop(id)
 	_placed.clear()
+	_admitted_at.clear()
 	_trace_lifetimes.clear()
 	_trace_revision = -1
 	_placement_declarations.clear()
 	_highlight_inputs.clear()
 	_area_wind_signature.clear()
 	_view_lights.clear()
+	_selected_view_light = 0
 	_vision_effect = 0
 	_follow_ready = false
 	_follow_receipt = {}
