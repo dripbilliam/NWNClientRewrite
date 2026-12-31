@@ -12,6 +12,9 @@ var tables: Dictionary={}
 var _definitions: Dictionary[int, Dictionary] = {}
 var requests: Dictionary={}
 var area_records: Dictionary={}
+# The decoded, acknowledged array is immutable for its session. Other
+# callers can mutate rows in place and must always invalidate this proof.
+var _last_acknowledged_lights: Variant = null
 var _area_plans: Variant = null
 var objects: Dictionary={}
 var configurations: Dictionary={}
@@ -45,15 +48,24 @@ func configure(owner,source,cache_path: String,area_lights: Array) -> void:
 	receive_area(area_lights)
 func _alloy_world() -> bool:
 	return world is Node and is_instance_valid(world) and world.get_meta(&"alloy_world_output", false) == true
-func receive_area(lights: Array) -> void:
+func receive_area(lights: Array, acknowledged := false) -> void:
 	if closed:return
+	var work := Trace.begin("lamp.area", -1, -1, -1, -1, "", "placeable_lights.gd:receive_area") if Trace.active else 0
+	if acknowledged and is_same(lights, _last_acknowledged_lights):
+		if work: Trace.end(work, "reused")
+		return
+	_last_acknowledged_lights = lights if acknowledged else null
 	var next: Dictionary={}
 	for light in lights:
-		if light is Dictionary and light.has_all(["id","appearance","position"]): next[int(light.id)]=light
+		if light is Dictionary and light.has_all(["id","appearance","position"]):
+			var id := int(light.id)
+			if work: Trace.event("lamp.area_row", id, -1, -1, -1, "", "placeable_lights.gd:receive_area", "visited")
+			next[id] = light
 	if next != area_records:
 		area_records = next.duplicate(true)
 		_area_plans = null
 		dirty = true
+	if work: Trace.end(work, "scanned")
 func receive(values: Array,deleted: Array=[],full: bool=false) -> void:
 	if closed:return
 	if full and not objects.is_empty():
@@ -215,5 +227,6 @@ func close() -> void:
 	_definitions.clear()
 	_area_plans = null
 	configurations.clear();requests.clear();_pending_lights.clear()
+	_last_acknowledged_lights = null
 	area_records.clear();objects.clear();tables.clear();world=null
 func _exit_tree() -> void:close()

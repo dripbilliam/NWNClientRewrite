@@ -246,6 +246,56 @@ def walk_predictions(before_walk):
     return result
 
 
+def delta_predictions(before):
+    result = {}
+    # Only the second and later consecutive uses of the same acknowledged
+    # list can skip scanning. A plain mutable call also clears the proof.
+    for stage in ("prime", "repeat", "replace", "mutate", "restore"):
+        n = 32 if stage == "repeat" else 1
+        reuse = not before and stage == "repeat"
+        counts = Counter({("fixture.header", "", "sent"): n,
+                          ("lamp.area", "", "reused" if reuse else "scanned"): n})
+        if not reuse:
+            for lamp in range(10000, 10048):
+                counts["lamp.area_row", str(lamp), "visited"] = n
+        result["delta-lamps-" + stage] = counts
+
+    # Both walkers have a garment. The two idle actors have one model each.
+    # Admission has already seeded all four model keys via receive_delta.
+    for stage, n in (("prime", 1), ("stable", 16), ("quiet", 1)):
+        counts = Counter({("delta.perception", "751", "observed"): n})
+        for actor, robe in (("751", 11), ("752", None), ("753", None), ("757", 10)):
+            if before or stage == "quiet":
+                counts["delta.prior_key", actor, "read"] = n
+            counts["delta.row", actor, "received"] = n
+            counts["delta.model_key", actor, "hashed" if before else "reused"] = n
+            counts["delta.combat", actor, "synced"] = n
+            counts["delta.notify", actor, "emitted"] = n
+            counts["pose.apply", actor, "unchanged"] = n
+            clip = "walk" if robe else "pause1"
+            for slot in ([0, robe] if robe else [0]):
+                part = f"{actor}/{slot}:"
+                site = "_auxiliary_clip" if slot else ("primary_clip_length" if robe else "_model_clip_length")
+                counts["animation.times", part + clip, site] = n
+                counts["animation.request", part + clip, "submitted"] = n
+                counts["animation.arrival", part + "start" + clip, "follower" if slot else "primary"] = n
+                counts["bridge.animation_times", actor, "returned"] += n
+                counts["bridge.request_animation", actor + "/" + clip, "returned"] += n
+                counts["bridge.callback.animation", actor, "accepted"] += n
+        result["delta-" + stage] = counts
+
+    # New actor, rename, equipment, nested edit, lifetime, re-add after removal.
+    invalidation = Counter({("delta.row", "758", "received"): 6,
+                            ("delta.model_key", "758", "hashed"): 6 if before else 5,
+                            ("delta.perception", "751", "observed"): 8})
+    if before:
+        invalidation["delta.prior_key", "758", "read"] = 6
+    else:
+        invalidation["delta.model_key", "758", "reused"] = 1
+    result["delta-invalidate"] = invalidation
+    return result
+
+
 def extra_counts(db, name, label):
     if name.startswith("bow-"):
         ops = ("fixture.bow.tick", "projectile.prefetch", "effect.hint", "resource.model.prefetch", "bridge.effect_prefetch")
@@ -259,6 +309,11 @@ def extra_counts(db, name, label):
         ops = ("animation.times", "bridge.animation_times")
     elif name.startswith("look-"):
         ops = ("look.roster", "look.point", "look.distance", "look.visibility", "fixture.look")
+    elif name.startswith("delta-"):
+        ops = ("fixture.header", "lamp.area", "lamp.area_row", "delta.row", "delta.model_key", "delta.prior_key",
+               "delta.combat", "delta.notify", "delta.perception", "pose.apply", "animation.request",
+               "animation.arrival", "animation.times", "bridge.animation_times", "bridge.request_animation",
+               "bridge.callback.animation")
     elif name.startswith("walk-"):
         ops = ("motion.update", "motion.input", "motion.field", "motion.publish", "pose.apply", "pose.publish",
                "bridge.actor_motion", "bridge.actor_pose", "bridge.actor_wind", "bridge.advance_world_scene",
@@ -275,7 +330,7 @@ def extra_counts(db, name, label):
         key = str(entity)
         if op in ("effect.hint", "resource.model.prefetch"):
             key = resource
-        elif op == "bridge.advance_world_scene":
+        elif op in ("bridge.advance_world_scene", "fixture.header", "lamp.area"):
             key = ""
         elif op in ("animation.request", "animation.callback"):
             # Ignore the session-local model handle, retain the slot and clip/event.
@@ -283,7 +338,7 @@ def extra_counts(db, name, label):
         elif op in ("look.roster", "look.distance", "look.visibility", "fixture.look", "motion.field"):
             key += "/" + resource
         elif op in ("animation.times", "animation.arrival", "animation.clip_reuse", "animation.gait",
-                    "animation.playback") or (op == "bridge.request_animation" and name.startswith("walk-")):
+                    "animation.playback") or (op == "bridge.request_animation" and name.startswith(("walk-", "delta-"))):
             key += "/" + resource
             if op == "animation.times" and result == "read":
                 result = site.rsplit(":", 1)[-1]
@@ -314,7 +369,7 @@ def verify(path, expected):
             totals = Counter()
             for (op, _, result), count in observed.items():
                 if op not in ("effect.pose", "fixture.light.sync", "motion.publish"):
-                    totals[op + "." + result if op == "motion.input" else op] += count
+                    totals[op + "." + result if op in ("motion.input", "delta.model_key", "lamp.area") else op] += count
             print(f"| {name} | " + (", ".join(f"{k} {v}" for k, v in sorted(totals.items())) or "0") + " |")
 
 
@@ -327,6 +382,8 @@ def main():
     version.add_argument("--original", action="store_true", help="check 88596083 before the motion and bow fixtures")
     version.add_argument("--before-expansion", action="store_true", help="check the 43 updates at 359b5f12")
     version.add_argument("--before-walk", action="store_true", help="check the expanded fixture before clip and visibility changes")
+    version.add_argument("--prior", action="store_true", help="check the 52 updates at f314d057")
+    version.add_argument("--before-delta", action="store_true", help="check the expanded fixture before delta optimizations")
     args = parser.parse_args()
     print("| Controlled update | Verified calls |\n| --- | --- |")
     try:
@@ -338,6 +395,8 @@ def main():
             effects.update(swap_predictions())
             if not args.before_expansion:
                 effects.update(walk_predictions(args.before_walk))
+                if not args.before_walk and not args.prior:
+                    effects.update(delta_predictions(args.before_delta))
         verify(args.effects, effects)
         verify(args.lights, lights)
     except (OSError, ValueError) as exc:

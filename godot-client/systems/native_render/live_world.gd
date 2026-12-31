@@ -565,6 +565,9 @@ func received_desired_row(object: Dictionary,key: String,late_delta_candidate: b
 	return wanted
 
 func signature(object: Dictionary) -> String:
+	return Cache.digest(_signature_bytes(object))
+
+func _signature_bytes(object: Dictionary) -> PackedByteArray:
 	var state: Dictionary=object.get("replicated",{}); var fixed: Dictionary=object.get("staticState",object.get("lightState",{}))
 	var appearance: Variant=object.get("appearance",{})
 	# Native creature P400 updates names/popups without marking the model dirty.
@@ -573,7 +576,7 @@ func signature(object: Dictionary) -> String:
 	if int(object.get("objectType",0))==5 and appearance is Dictionary and appearance.has("name"):
 		appearance=appearance.duplicate(); appearance.erase("name")
 	var animated_placeable: bool=int(object.get("objectType",0))==9 and preload("res://systems/native_render/placeable_instance.gd").requires_animation(state)
-	return Cache.digest(var_to_bytes([EntityLifetime.token(object),animated_placeable,object.get("objectType"),appearance,object.get("item",state.get("item",{})),state.get("appearance",fixed.get("appearance")),state.get("doorType"),state.get("genericType")]))
+	return var_to_bytes([EntityLifetime.token(object),animated_placeable,object.get("objectType"),appearance,object.get("item",state.get("item",{})),state.get("appearance",fixed.get("appearance")),state.get("doorType"),state.get("genericType")])
 func retire_replaced_lifetime(object: Dictionary) -> void:
 	var id:=int(object.id)
 	if not desired.has(id) or not EntityLifetime.changed(desired[id].object,object):return
@@ -1117,23 +1120,44 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 				or _nonworld_alloy_item(object) or object_pose(object).is_empty():
 			remove[id] = _creature_departure_source(object) if object.get("replicationRemoved",false) else {}
 			note_omitted_base_scenery(object);continue
-		var key:=signature(object)
+		var row_trace := 0
+		var key_trace := 0
+		if Trace.active:
+			row_trace = Trace.begin("delta.row", id, EntityLifetime.native_life(object), -1, -1,
+					str(object.objectType), "live_world.gd:receive_delta")
+			key_trace = Trace.begin("delta.model_key", id, -1, -1, -1, "", "live_world.gd:receive_delta")
+		var inputs := _signature_bytes(object)
+		# A motion revision says nothing about changes to equipment or lifetime.
+		# Reuse the digest only for exactly the same serialized model inputs.
+		var actor := int(object.objectType) == 5
+		var previous: Variant = desired.get(id) if actor else null
+		var prior_inputs: Variant = previous.get("model_key_inputs") if previous != null else null
+		var same_key: bool = prior_inputs is PackedByteArray and not inputs.is_empty() and prior_inputs == inputs
+		var key: String = previous.key if same_key else Cache.digest(inputs)
+		if key_trace: Trace.end(key_trace, "reused" if same_key else "hashed", inputs.size())
 		var shell: Dictionary={}
 		if proofs.has(id) and not remove.has(id):
 			shell=_same_packet_actor_shell(id,object,key,proofs[id])
-			if shell.get("displaced",false):continue
+			if shell.get("displaced",false):
+				if row_trace: Trace.end(row_trace, "displaced")
+				continue
 		if shell.is_empty() and not remove.has(id):
 			shell=_try_resume_departing_animation(id,object,key)
 		_animating_creature_removals.erase(id)
 		if shell.is_empty():retire_replaced_lifetime(object)
 		request_programmed_model_rebuild(id,object,key)
 		var late_prop_candidate := entry_prop_slot_priority and base_scenery_population_known and not remove.has(id)
-		base_scenery_replace_desired(id,received_desired_row(object,key,late_prop_candidate)); remove.erase(id)
+		var wanted := received_desired_row(object,key,late_prop_candidate)
+		if actor: wanted.model_key_inputs = prior_inputs if same_key else inputs
+		base_scenery_replace_desired(id,wanted); remove.erase(id)
 		if not shell.is_empty():
 			installed[id]=key
 			_same_packet_shell_leases[id]=shell
 			_same_packet_shell_results.append(shell)
-		if instances.has(id): sync_combat(id)
+		if instances.has(id):
+			var combat_trace := Trace.begin("delta.combat", id, -1, -1, -1, "", "live_world.gd:receive_delta") if row_trace else 0
+			sync_combat(id)
+			if combat_trace: Trace.end(combat_trace, "synced")
 		if failed_objects.has(id) and str(failed_objects[id].key)!=key: failed_objects.erase(id)
 		if int(object.objectType)==5 and not motion.objects.has(id):
 			var state: Dictionary=object.get("replicated",{}); motion.observe(id,state,true,state)
@@ -1147,7 +1171,11 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		if not publish_transform:
 			FrameProfile.count("count_raw_world_poses_already_published", 1)
 		apply_pose(id, publish_transform)
-		if instances.has(id) and shell.is_empty(): instance_state_changed.emit(id,object)
+		if instances.has(id) and shell.is_empty():
+			var notification := Trace.begin("delta.notify", id, -1, -1, -1, "", "live_world.gd:receive_delta") if row_trace else 0
+			instance_state_changed.emit(id,object)
+			if notification: Trace.end(notification, "emitted")
+		if row_trace: Trace.end(row_trace, "mirrored" if motion_already_received else "received")
 	for id in remove:
 		_forget_entry_prop_upgrade(id)
 		combat.forget(int(id),true)
@@ -1155,7 +1183,9 @@ func _receive_delta_base_scenery_boundary(objects: Array,removed: Array,controll
 		if instances.has(id) or hidden.has(id): remove_instance(int(id), remove[id]); stats.removed+=1
 	if is_instance_valid(drive_collision) and drive_collision.has_method("sync_delta"):
 		var drive_publish_began:=FrameProfile.begin()
+		var collision_trace := Trace.begin("delta.collision", -1, -1, -1, -1, "", "live_world.gd:receive_delta") if Trace.active else 0
 		drive_collision.sync_delta(objects,remove.keys())
+		if collision_trace: Trace.end(collision_trace, "synced")
 		FrameProfile.finish("drive_publish_delta",drive_publish_began)
 	FrameProfile.finish("snapshot_native_delta",receive_began)
 func refresh_development_instance(id: int, resources: Dictionary) -> void:

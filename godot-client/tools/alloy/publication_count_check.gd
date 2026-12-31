@@ -254,6 +254,77 @@ func _walk_handoff() -> bool:
 	Recorder.end(mismatch, "checked" if current else "failed")
 	return _check(current, "Walking side was not restored")
 
+func _delta_lamps() -> bool:
+	var lights = _world.placeable_lights
+	var rows := []
+	for i in 48:
+		rows.append({"id":10000 + i, "appearance":267, "position":[1 + 2 * (i % 8), 1 + i / 8, 0]})
+	for stage in ["prime", "repeat", "replace", "mutate", "restore"]:
+		var token := _stage("delta-lamps-" + stage)
+		var source := rows
+		if stage == "replace": source = rows.duplicate(true)
+		if stage == "mutate": rows[0].position[0] = 42
+		for i in (32 if stage == "repeat" else 1):
+			Recorder.event("fixture.header", -1, -1, -1, -1, "", "publication_count_check", "sent")
+			lights.receive_area(source, stage != "mutate")
+		var ok: bool = lights.area_records.size() == 48 and lights.area_records[10000].position == source[0].position
+		Recorder.end(token, "checked" if ok else "failed")
+		if not _check(ok, "Area light map " + stage): return false
+		if stage == "replace": rows = source
+		if stage == "mutate": rows[0].position[0] = 1
+	lights.receive_area([])
+	return true
+
+func _delta_updates() -> bool:
+	if not _delta_lamps(): return false
+	# Name changes must reach consumers even with identical model inputs.
+	var ids := [WIZARD_ID, SATYR, FIXED_ROBE, TRANSFER_ID]
+	var installed: Dictionary = _world.instances.duplicate()
+	_world.invalidate_planning()
+	for stage in ["prime", "stable", "quiet"]:
+		if stage == "quiet": _world._remember_quiet()
+		var token := _stage("delta-" + stage)
+		var ok := true
+		for i in (16 if stage == "stable" else 1):
+			var rows := []
+			for id in ids:
+				var row: Dictionary = _world.desired[id].object.duplicate(true)
+				row.appearance.name = "%s-%d-%d" % [stage, i, id]
+				rows.append(row)
+			_world.receive_delta(rows, [], WIZARD_ID)
+			for row in rows:
+				var id: int = row.id
+				ok = ok and _world.instances.get(id) == installed[id] and _world.desired[id].key == _world.installed[id] \
+						and _world.desired[id].object.appearance.name == row.appearance.name
+		Recorder.end(token, "checked" if ok else "failed")
+		if not _check(ok, "Delta delivery " + stage): return false
+		if stage == "quiet" and not _check(_world._planning_quiet, "Unchanged keys lost quiet planning"): return false
+	_world.invalidate_planning()
+
+	# Use an uninstalled row to change the equipment and lifetimes without
+	# replacing the four installed owners needed for the native checks.
+	var extra: Dictionary = _world.desired[WIZARD_ID].object.duplicate(true)
+	extra.id = 758
+	extra.nativeLifetime = 758
+	extra.clientKnownLifetime = 758
+	var token := _stage("delta-invalidate")
+	var ok := true
+	for step in 6:
+		match step:
+			1: extra.appearance.name = "renamed"
+			2: extra.appearance.equipment = [{"slot":16, "item":{"baseItem":1, "parts":[1,2,3]}}]
+			3: extra.appearance.equipment[0].item.parts[0] = 4
+			4:
+				extra = extra.duplicate(true)
+				extra.clientKnownLifetime += 1
+			5: _world.receive_delta([], [758], WIZARD_ID)
+		_world.receive_delta([extra], [], WIZARD_ID)
+		ok = ok and _world.desired[758].key == _world.signature(extra)
+	_world.receive_delta([], [758], WIZARD_ID)
+	ok = ok and not _world.desired.has(758)
+	Recorder.end(token, "checked" if ok else "failed")
+	return _check(ok, "Changed model input, lifetime or removal retained an old key")
+
 func _retained_scenery() -> bool:
 	# Match the two installed tiles in pose_pixels_check for any footfall
 	# delivered during the longer motion sequence.
@@ -268,5 +339,6 @@ func _retained_scenery() -> bool:
 	if not await _bow(): return false
 	if not _shields() or not _beam() or not _lamps() or not _motion_updates(): return false
 	if not _roster() or not _walk_handoff(): return false
+	if not _delta_updates(): return false
 	print("Publication counts verified")
 	return true

@@ -3,6 +3,14 @@ extends "res://native_session_world.gd"
 var issue := ""
 var rejected := 0
 var verified := 0
+var accepted_lamps := []
+
+# Exercise the real framing, restoration and commit scopes without starting
+# the renderer. The separate publication fixture checks the lamp owner.
+func apply_raw_snapshot(_snapshot: Dictionary, presentation: Dictionary) -> void:
+	var lamps: Array = presentation.area.placeableLights
+	accepted_lamps.append(snapshot_reuses_lamps(lamps))
+	_verify(not snapshot_reuses_lamps(lamps.duplicate(true)), "Fresh lamp rows are independent")
 
 func fail(reason: String) -> void:
 	issue = reason
@@ -26,9 +34,21 @@ func _test_reference() -> void:
 	session_connection = 4
 	epoch = 5
 	var ui := {"party":[{"id":31}], "quickbar":[{"type":2,"object":41}]}
-	var base := {"area":{"id":90},"controlledId":31,"ui":ui}
+	var base := {"area":{"id":90, "placeableLights":[{"id":11, "position":[0,0,0], "appearance":267}]},"controlledId":31,"ui":ui}
 	accept_raw_snapshot_base({"generation":5,"serial":9,"data":base},base)
 	var ref := {"bridgeMode":"delta","bridgeBaseSerial":9,"bridgeReuseArea":true,"bridgeReuseUi":true,"controlledId":31}
+	for serial in [10, 11, 12]:
+		var data := ref.duplicate() if serial != 11 else {"bridgeMode":"delta","bridgeBaseSerial":9,"area":base.area.duplicate(true)}
+		var start := {"kind":"raw-world-begin","generation":5,"serial":serial,"count":0,"data":data,"connection":4}
+		var end := {"kind":"raw-world-end","generation":5,"serial":serial,"connection":4}
+		if serial == 12:
+			receive(start)
+			receive(end)
+		else:
+			deliver_snapshot_wire_message(start)
+			deliver_snapshot_wire_message(end)
+	_verify(issue.is_empty() and accepted_lamps == [true, false, false], "Only a wire commit with acknowledged rows can reuse lamps")
+	_verify(not snapshot_reuses_lamps(base.area.placeableLights), "No reuse after commit")
 	_begin(ref.duplicate())
 	_verify(issue.is_empty() and raw_world.data.ui==ui and raw_world.data.area==base.area, "Restore both bases")
 	_verify(not raw_world.data.has("bridgeReuseUi") and not raw_world.data.has("bridgeReuseArea"),"Do not expose transport keys")

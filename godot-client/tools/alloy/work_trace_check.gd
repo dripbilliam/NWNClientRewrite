@@ -1,13 +1,19 @@
 extends SceneTree
 
-# Headless gameplay check. Compile the existing observers with just their
-# diagnostic calls directed to this in-memory recorder. No extension, scene
-# presentation, on-disk source replacement or clock is needed.
+# Headless gameplay check. Redirect diagnostics and witness visibility reads
+# in memory. No extension, scene presentation, on-disk edits or clock needed.
+const PERCEPTION := "res://systems/native_render/perception_visuals.gd"
+
 class Recorder:
 	static var active := false
 	static var rows: Array[Dictionary] = []
 	static var stack: Array[int] = []
 	static var mismatch := false
+	static var lookups := []
+
+	static func lookup(visibility: Dictionary, key: Variant, fallback: Variant = null) -> Variant:
+		lookups.append(key)
+		return visibility.get(key, fallback)
 
 	static func begin(op: String, entity := -1, life := -1, source := -1, source_life := -1,
 			resource := "", site := "", parent := 0) -> int:
@@ -57,6 +63,9 @@ func _script(path: String) -> GDScript:
 	var script := GDScript.new()
 	for member in ["active", "begin(", "end(", "event("]:
 		source = source.replace("Trace." + member, "FixtureTrace." + member)
+	if path == PERCEPTION:
+		# Count actual gets independently of where the trace markers sit.
+		source = source.replace("visibility.get(", "FixtureTrace.lookup(visibility, ")
 	script.source_code = source + '\nconst FixtureTrace := preload("res://tools/alloy/work_trace_check.gd").Recorder\n'
 	_check(script.reload() == OK, "Compile diagnostic fixture " + path)
 	return script
@@ -64,12 +73,19 @@ func _script(path: String) -> GDScript:
 func _matching(op: String, result := "") -> Array:
 	return Recorder.rows.filter(func(row: Dictionary): return row.op == op and (result.is_empty() or row.result == result))
 
-func _exercise(perception: GDScript, effects: GDScript, staged: bool, enabled: bool) -> Array:
+func _exercise(perception: GDScript, effects: GDScript, staged: bool, enabled: bool, aliases: bool) -> Array:
 	Recorder.active = enabled
 	Recorder.rows.clear()
+	Recorder.lookups.clear()
 	var world := World.new()
 	var observer := {"id":1, "nativeLifetime":12, "clientKnownLifetime":3, "objectType":5,
 		"playerState":{"visibility":{"7":[1,0,0], "8":[1,0,0]}}}
+	var one_delivery := ["1", 1, "7", "8"]
+	if aliases:
+		# A null string value shadows a visible numeric alias. Only 8 needs
+		# the numeric fallback. Both inputs reserve the same two visuals.
+		observer.playerState.visibility = {"1":null, 1:[1,0,0], "7":[1,0,0], 8:[1,0,0]}
+		one_delivery = ["1", "7", "8", 8]
 	for actor in [observer, {"id":7, "nativeLifetime":70, "clientKnownLifetime":4, "objectType":5},
 			{"id":8, "nativeLifetime":80, "clientKnownLifetime":5, "objectType":5}]:
 		world.desired[actor.id] = {"object":actor}
@@ -104,7 +120,15 @@ func _exercise(perception: GDScript, effects: GDScript, staged: bool, enabled: b
 	fx.close()
 	fx.free()
 	world.free()
+	var expected := one_delivery + one_delivery + one_delivery
+	_check(Recorder.lookups == expected, "Three deliveries read nine string keys and three numeric fallbacks")
 	if enabled:
+		var marked := []
+		for row in _matching("visibility.lookup"):
+			if row.result == "string": marked.append(str(row.entity))
+			elif row.result == "number": marked.append(row.entity)
+			else: marked.append(null)
+		_check(marked == expected, "Visibility markers match actual key types and order")
 		var candidates := _matching("visibility.candidate", "checked")
 		var reservations := _matching("effect.reserve", "queued")
 		_check(candidates.size() == 9 and _matching("visibility.flags", "changed").size() == 4
@@ -123,6 +147,13 @@ func _exercise(perception: GDScript, effects: GDScript, staged: bool, enabled: b
 				and cause.get("entity") == row.entity and cause.get("life") == row.life, "Observer, recipient and physical effect identity")
 	else:
 		_check(Recorder.rows.is_empty(), "Disabled trace generated no markers")
+		# Negative control with the original eager default on the same keys.
+		var visibility: Dictionary = observer.playerState.visibility
+		Recorder.lookups.clear()
+		for delivery in 3:
+			for id in [1, 7, 8]:
+				Recorder.lookup(visibility, str(id), Recorder.lookup(visibility, id))
+		_check(Recorder.lookups.size() == 18 and Recorder.lookups != expected, "Reject eager numeric lookup")
 	_check(Recorder.stack.is_empty() and not Recorder.mismatch, "All scopes close in reverse order")
 	return result
 
@@ -172,15 +203,16 @@ func _reaction(script: GDScript) -> void:
 	rigs.free()
 
 func _initialize() -> void:
-	var perception := _script("res://systems/native_render/perception_visuals.gd")
+	var perception := _script(PERCEPTION)
 	var effects := _script("res://systems/native_render/effect_world.gd")
 	var motion := _script("res://systems/network_motion.gd")
 	var combat := _script("res://systems/combat_animation.gd")
 	if failures == 0:
 		for staged in [false, true]:
-			var off := _exercise(perception, effects, staged, false)
-			var on := _exercise(perception, effects, staged, true)
-			_check(off == on, "Trace preserves callback order, lifecycle and state")
+			for aliases in [false, true]:
+				var off := _exercise(perception, effects, staged, false, aliases)
+				var on := _exercise(perception, effects, staged, true, aliases)
+				_check(off == on, "Trace preserves callback order, lifecycle and state")
 		_motion(motion)
 		_reaction(combat)
 		_check(Recorder.stack.is_empty() and not Recorder.mismatch, "Motion and cue scopes close in reverse order")

@@ -1,5 +1,6 @@
 extends Node
 const Timing=preload("res://systems/native_render/frame_profile.gd")
+const WorkLog=preload("res://tools/alloy/work_trace.gd")
 # The protocol provides gameplay records. CX owns chat windows, text entry and replies.
 signal request(message: Dictionary)
 signal options_requested
@@ -526,6 +527,7 @@ func mirror_world_movement(epoch: int, area: int, rows: Array) -> void:
 func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: Array,raw_inventory: Dictionary={},header: Dictionary={}) -> void:
 	if epoch!=generation or area!=area_id: return
 	var began:=Timing.begin()
+	var work_stage := WorkLog.begin("snapshot.ui_objects", -1, -1, -1, -1, "", "native_gameplay_ui.gd:update_world") if WorkLog.active else 0
 	if controlled_id != controlled:
 		if conversation.opened:
 			chat.dialog.end()
@@ -539,21 +541,32 @@ func update_world(epoch: int,area: int,controlled: int,objects: Array,removed: A
 	if header.get("bridgeMode") == "delta" and is_same(desktop.objects, text.objects):
 		desktop.retain_delta_rows(objects, removed)
 	var changed_ids:=_update_disclosures(objects,removed)
+	if work_stage: WorkLog.end(work_stage)
 	Timing.finish("snapshot_ui_object_map_ms",began); began=Timing.begin()
+	work_stage = WorkLog.begin("snapshot.ui_names", -1, -1, -1, -1, "", "native_gameplay_ui.gd:update_world") if WorkLog.active else 0
 	observe_actor_names(header,objects,removed)
+	if work_stage: WorkLog.end(work_stage)
 	Timing.finish("snapshot_ui_actor_names_ms",began); began=Timing.begin()
+	work_stage = WorkLog.begin("snapshot.ui_speech", -1, -1, -1, -1, "", "native_gameplay_ui.gd:update_world") if WorkLog.active else 0
 	if is_instance_valid(script_floating):script_floating.observe_sources(changed_ids)
 	drain_speech_logs()
+	if work_stage: WorkLog.end(work_stage)
 	Timing.finish("snapshot_ui_speech_ms",began); began=Timing.begin()
+	work_stage = WorkLog.begin("snapshot.ui_inventory", -1, -1, -1, -1, "", "native_gameplay_ui.gd:update_world") if WorkLog.active else 0
 	inventory.update_world(epoch,area,controlled,objects,removed,raw_inventory)
 	if is_instance_valid(inventory_windows): inventory_windows.synchronize(epoch,area,controlled,raw_inventory)
+	if work_stage: WorkLog.end(work_stage)
 	Timing.finish("snapshot_ui_inventory_ms",began); began=Timing.begin()
+	work_stage = WorkLog.begin("snapshot.ui_desktop", -1, -1, -1, -1, "", "native_gameplay_ui.gd:update_world") if WorkLog.active else 0
 	desktop.set_world(epoch,area,controlled,text.objects,desktop_world_header(header))
 	if not dm_debug_waiting.is_empty() and desktop.dm_creator_scope().is_empty(): dm_debug_waiting.clear()
+	if work_stage: WorkLog.end(work_stage)
 	Timing.finish("snapshot_ui_desktop_ms",began)
+	work_stage = WorkLog.begin("snapshot.ui_panels", -1, -1, -1, -1, "", "native_gameplay_ui.gd:update_world") if WorkLog.active else 0
 	if is_instance_valid(gui_panel_access): gui_panel_access.observe_header(header.get("ui",{}).get("guiPanelAccess"))
 	barter.set_world(epoch,area,controlled,text.objects,header.get("ui",{}).get("barter",{}))
 	examine_skin.sync()
+	if work_stage: WorkLog.end(work_stage)
 func receive(message: Dictionary,epoch: int,transport_connection: Variant=null) -> void:
 	if closed: return
 	if message.get("major") == 33 and message.get("minor") in [1,2,3,6,7]:

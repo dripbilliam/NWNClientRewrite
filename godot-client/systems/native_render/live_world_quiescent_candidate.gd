@@ -50,11 +50,14 @@ func received_snapshot_scope_end(objects: Array,controlled: int,completed: bool)
 	_received_quiet_finished=false
 
 func receive_delta(objects: Array,removed: Array,controlled: int) -> void:
-	var was_quiet:=_planning_quiet and _quiet_scope_matches()
+	# Only a settled plan with no removals can be restored below.
+	var was_quiet := _planning_quiet and removed.is_empty() and _quiet_scope_matches()
 	var prior_keys: Dictionary={}
-	for object in objects:
-		var id:=int(object.id)
-		prior_keys[id]=desired[id].key if desired.has(id) else null
+	if was_quiet:
+		for object in objects:
+			var id:=int(object.id)
+			if Trace.active: Trace.event("delta.prior_key", id, -1, -1, -1, "", "live_world_quiescent_candidate.gd:receive_delta", "read")
+			prior_keys[id]=desired[id].key if desired.has(id) else null
 	invalidate_planning()
 	var boundary_revision:=_planning_revision
 	super.receive_delta(objects,removed,controlled)

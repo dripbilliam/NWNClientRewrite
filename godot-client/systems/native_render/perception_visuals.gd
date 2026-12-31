@@ -119,7 +119,15 @@ func _observe_candidate(world: Node,controlled: int,id: int,visibility: Dictiona
 	if int(source.get("objectType",-1))!=5:return
 	var lifetime: Variant=source.get("nativeLifetime")
 	if not (lifetime is int or lifetime is float) or not is_finite(float(lifetime)) or lifetime<0 or lifetime>4294967295 or float(lifetime)!=floor(float(lifetime)):stats.unavailable+=1;return
-	var flags: Variant=visibility.get(str(id),visibility.get(id))
+	# The JSON key takes precedence even when its value is null. This
+	# observer cannot be a wire value, so it marks only an absent key.
+	if Trace.active:
+		Trace.event("visibility.lookup", id, int(lifetime), -1, -1, "", "perception_visuals.gd:_observe_candidate", "string")
+	var flags: Variant = visibility.get(str(id), self)
+	if is_same(flags, self):
+		if Trace.active:
+			Trace.event("visibility.lookup", id, int(lifetime), -1, -1, "", "perception_visuals.gd:_observe_candidate", "number")
+		flags = visibility.get(id)
 	if flags==null:return
 	if not _entries.has(id):
 		var token:=Lifetime.token(source)

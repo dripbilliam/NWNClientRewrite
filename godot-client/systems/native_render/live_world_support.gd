@@ -203,7 +203,10 @@ func receive_delta(objects: Array,removed: Array,controlled: int) -> void:
 	_support_writer_depth+=1
 	client_support_revision+=1
 	super.receive_delta(objects,removed,controlled)
-	if is_instance_valid(effects):effects.observe_perception(objects,controlled,removed)
+	if is_instance_valid(effects):
+		var work := Trace.begin("delta.perception", controlled, -1, -1, -1, "", "live_world_support.gd:receive_delta") if Trace.active else 0
+		effects.observe_perception(objects,controlled,removed)
+		if work: Trace.end(work, "observed")
 	client_support_revision+=1
 	_support_writer_depth-=1
 

@@ -2726,11 +2726,18 @@ func entry_snapshot_tail_unit(state: Dictionary,tail: Dictionary) -> Dictionary:
 			creation_trace("raw-world:ack-after")
 			return {"done":true}
 	return {"done":false}
+func snapshot_reuses_lamps(lights: Array) -> bool:
+	# Only a validated area reference can share this array across decoded
+	# frames. A fresh area, even with equal lamps, needs its own publication.
+	return snapshot_commit_running and snapshot_wire_depth > 0 and accepted_raw_serial >= 0 \
+			and is_same(accepted_raw_area.get("placeableLights"), lights)
+
 func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	var received_before:=received
 	var before_context:=raw_snapshot_context()
 	creation_trace("raw-world:super-before")
 	var entry_began:=FrameProfile.begin()
+	var work_stage := WorkLog.begin("snapshot.core", -1, -1, -1, -1, "", "native_session_world.gd:apply_raw_snapshot") if WorkLog.active else 0
 	_stage_actor_reentry(presentation,int(snapshot.generation))
 	var animation_return_world = world if int(snapshot.generation)==epoch and is_instance_valid(world) and native_clock_runtime!=null else null
 	if is_instance_valid(animation_return_world):
@@ -2741,6 +2748,7 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	if is_instance_valid(animation_return_world):
 		animation_return_world.creature_animation_return_timing={}
 	if is_instance_valid(prop_upgrade_world):prop_upgrade_world.entry_prop_upgrade_serial = -1
+	if work_stage: WorkLog.end(work_stage, "applied" if received == received_before + 1 else "stopped")
 	var context:=raw_snapshot_context()
 	if received==received_before:
 		if context!=before_context:return
@@ -2760,7 +2768,9 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 			if not raw_snapshot_current(snapshot,context):return
 			if not lease.get("animation_return", false) and not native_visibility_runtime.rebind_actor_shell(lease):
 				world.discard_same_packet_actor_shell(lease)
+		work_stage = WorkLog.begin("snapshot.visibility", -1, -1, -1, -1, "", "native_session_world.gd:apply_raw_snapshot") if WorkLog.active else 0
 		native_visibility_runtime.accepted_world(snapshot.data)
+		if work_stage: WorkLog.end(work_stage)
 	if not raw_snapshot_current(snapshot,context):return
 	for lease in reentries:
 		if not raw_snapshot_current(snapshot,context):return
@@ -2776,11 +2786,15 @@ func apply_raw_snapshot(snapshot: Dictionary,presentation: Dictionary) -> void:
 	FrameProfile.finish("entry_camera_bind_ms",entry_began)
 	creation_trace("raw-world:entity-observer-before")
 	entry_began=FrameProfile.begin()
+	work_stage = WorkLog.begin("snapshot.api", -1, -1, -1, -1, "", "native_session_world.gd:apply_raw_snapshot") if WorkLog.active else 0
 	entity_api_snapshot(snapshot,received_before)
+	if work_stage: WorkLog.end(work_stage)
 	if not raw_snapshot_current(snapshot,context):return
 	FrameProfile.finish("entry_entity_api_commit_ms",entry_began)
 	creation_trace("raw-world:entity-observer-after")
+	work_stage = WorkLog.begin("snapshot.tail", -1, -1, -1, -1, "", "native_session_world.gd:apply_raw_snapshot") if WorkLog.active else 0
 	finish_raw_snapshot_tail(snapshot,context,presentation)
+	if work_stage: WorkLog.end(work_stage)
 func _observe_entry_player_chunk(snapshot: Dictionary, objects: Array) -> void:
 	var arrival: Dictionary = snapshot.entry_arrival_receipt
 	var id := int(snapshot.data.get("controlledId", -1))
@@ -2854,7 +2868,9 @@ func finish_raw_snapshot_tail(snapshot: Dictionary,context: Dictionary,presentat
 	if not raw_snapshot_current(snapshot,context):return
 	creation_trace("raw-world:ack-before")
 	entry_began=FrameProfile.begin()
+	var work_stage := WorkLog.begin("snapshot.ack", -1, -1, -1, -1, "", "native_session_world.gd:finish_raw_snapshot_tail") if WorkLog.active else 0
 	send({"kind":"raw-world-accepted","serial":raw_serial,"generation":snapshot.generation})
 	if creation_runtime.enabled:creation_runtime.acknowledge(creation_runtime_values())
+	if work_stage: WorkLog.end(work_stage)
 	FrameProfile.finish("entry_ack_ms",entry_began)
 	creation_trace("raw-world:ack-after")

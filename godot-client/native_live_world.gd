@@ -616,6 +616,9 @@ func _apply_world_movement(message: Dictionary) -> Array:
 			gameplay_ui.mirror_world_movement(epoch, world.area_id, mirrored)
 	return accepted
 
+func snapshot_reuses_lamps(_lights: Array) -> bool:
+	return false
+
 func receive(message: Dictionary) -> void:
 	if closing and message.get("kind")!="finish-ack": return
 	match str(message.get("kind","")):
@@ -793,20 +796,30 @@ func receive(message: Dictionary) -> void:
 				FrameProfile.finish("transition_input_keyboard_ms",transition_began);transition_began=FrameProfile.begin()
 				configure_area_environment()
 				FrameProfile.finish("transition_environment_bind_ms",transition_began)
+			var work_stage := WorkLog.begin("snapshot.header", -1, -1, -1, -1, "", "native_live_world.gd:receive") if WorkLog.active else 0
 			var header_began:=FrameProfile.begin()
 			report.environment_accepted=publish_area_environment(data,int(message.generation))
 			FrameProfile.finish("snapshot_environment_header_ms",header_began)
 			creation_trace("snapshot:environment-after")
 			var state_began:=FrameProfile.begin()
 			var lights_began:=FrameProfile.begin()
-			if is_instance_valid(world.placeable_lights): world.placeable_lights.receive_area(data.area.get("placeableLights",[]))
+			if is_instance_valid(world.placeable_lights):
+				var lamps: Array = data.area.get("placeableLights", [])
+				world.placeable_lights.receive_area(lamps, data.get("bridgeMode") == "delta" and snapshot_reuses_lamps(lamps))
 			FrameProfile.finish("snapshot_placeable_lights_ms",lights_began)
 			registry.set_hilite_controlled_id(int(data.controlledId))
+			if work_stage: WorkLog.end(work_stage)
 			if str(data.get("bridgeMode","full"))=="delta":
 				var removed: Array=data.get("removedObjectIds",[])
+				work_stage = WorkLog.begin("snapshot.world_delta", -1, -1, -1, -1, "", "native_live_world.gd:receive") if WorkLog.active else 0
 				world.receive_delta(data.objects,removed,int(data.controlledId))
+				if work_stage: WorkLog.end(work_stage)
 				if not _sync_camera_subject(): return
-				var ui_began:=FrameProfile.begin(); gameplay_ui.update_world(epoch,world.area_id,int(data.controlledId),data.objects,removed,data.get("inventory",{}),data); FrameProfile.finish("snapshot_ui_apply",ui_began)
+				work_stage = WorkLog.begin("snapshot.ui_delta", -1, -1, -1, -1, "", "native_live_world.gd:receive") if WorkLog.active else 0
+				var ui_began:=FrameProfile.begin()
+				gameplay_ui.update_world(epoch,world.area_id,int(data.controlledId),data.objects,removed,data.get("inventory",{}),data)
+				FrameProfile.finish("snapshot_ui_apply",ui_began)
+				if work_stage: WorkLog.end(work_stage)
 			else:
 				var world_began:=FrameProfile.begin()
 				creation_trace("snapshot:world-receive-before")
@@ -822,18 +835,24 @@ func receive(message: Dictionary) -> void:
 				creation_trace("snapshot:gameplay-set-world-after")
 				FrameProfile.finish("snapshot_ui_apply",ui_began)
 			FrameProfile.finish("snapshot_world_and_ui_apply",state_began)
+			work_stage = WorkLog.begin("snapshot.wind_voice_look", -1, -1, -1, -1, "", "native_live_world.gd:receive") if WorkLog.active else 0
 			var post_began:=FrameProfile.begin()
 			if is_instance_valid(world.area_wind): world.area_wind.set_area(data.area.get("fields",{}))
 			if data.get("ui",{}).has("players"): world.effects.creature_voices.set_players(data.ui.players)
 			_sync_creature_look(true)
 			FrameProfile.finish("snapshot_wind_voice_ms",post_began)
+			if work_stage: WorkLog.end(work_stage)
 			creation_trace("snapshot:transition-targets-before")
 			post_began=FrameProfile.begin()
+			work_stage = WorkLog.begin("snapshot.transitions", -1, -1, -1, -1, "", "native_live_world.gd:receive") if WorkLog.active else 0
 			transition_targets.receive(data.objects,data.get("removedObjectIds",[]),str(data.get("bridgeMode","full"))=="delta")
+			if work_stage: WorkLog.end(work_stage)
 			FrameProfile.finish("snapshot_transition_targets_ms",post_began)
 			creation_trace("snapshot:transition-targets-after-combat-before")
 			post_began=FrameProfile.begin()
+			work_stage = WorkLog.begin("snapshot.combat", -1, -1, -1, -1, "", "native_live_world.gd:receive") if WorkLog.active else 0
 			flush_combat()
+			if work_stage: WorkLog.end(work_stage)
 			FrameProfile.finish("snapshot_flush_combat_ms",post_began)
 			creation_trace("snapshot:combat-after")
 			received+=1

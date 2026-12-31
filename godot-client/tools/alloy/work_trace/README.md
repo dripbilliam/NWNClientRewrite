@@ -58,6 +58,26 @@ The breakdown excludes partial, warmup, invalid and loss-marked frames even when
 
 The `world.*` spans cover party updates, lighting, environment, props, actors, effects, targeting, lamps, view lights, highlights, chat, nameplates and the current target. A stopped stage records its exit. Use the existing frame, render and GPU observations for presentation. The new spans end before drawing.
 
+### Saved frame drops and native zones
+
+Run [incident_stages.py](incident_stages.py) in this directory on existing Alloy frame-drop logs. It uses the render frame number, generation and visit to associate a saved incident with its coverage window. A drop can be written after its window ends. The baseline weights the window means by their interval counts, including slow frames. Only the saved peak of an incident has detailed stage data. Its mean cannot be applied to all slow frames.
+
+```powershell
+py -3.12 incident_stages.py frame-drops.jsonl
+py -3.12 incident_stages.py frame-drops.jsonl --trial run.native.alloy.json --walk crowd --native --json crowd.json
+py -3.12 incident_stages.py a.jsonl b.jsonl --trial a.native.alloy.json --trial b.native.alloy.json --walk both --native --json both.json
+```
+
+For gameplay, pair each log with its own first-visit report in the same order. Check the original run identifiers and time ranges before pooling files. Filenames alone cannot establish that they belong together. Choose `crowd`, `map` or `both` according to which windows the driver saved. The filter accepts complete ten-second windows inside those endpoints, with one update per present, continuous focus, no texture retries and no reported loss. It excludes the first window of each visit, partial windows and transitions. Without a trial, a focused window may include test actions and resizing.
+
+`--native` also reads the complete walk endpoints. CX's CPU counters must cover the same thread, row, segment, generation, frequency and presentation count. The JSON includes every recorded zone and pass. Zones nest and may span other work on that thread. GPU query pairs arrive late and can include waits. Individual pass totals use presentations as the denominator. Overall graphics time uses reported graphics intervals. Neither can be attributed to an individual saved peak. Do not sum these timings.
+
+### Snapshot processing
+
+Follow `protocol.raw-world-end` into `snapshot.core`, then compare the header, world and UI deltas, wind/voice/look, transition and combat scopes. The UI splits object disclosure, names, speech, inventory, desktop and panel work. Visibility, entity API publication, the final steps and acknowledgment have separate spans. The staged entry path keeps its existing measurements.
+
+On the receiver, `delta.row` identifies the actor and lifetime. `delta.model_key` records the packed byte count and whether hashing ran. `delta.prior_key` counts the planner's prior-key copies. Combat, notifications, collision and perception have independent spans. `visibility.lookup` records the string key and numeric fallback separately. `lamp.area` reports a scan or reuse and `lamp.area_row` identifies the valid rows visited. Counter mode measures calls only. Use a timed work trace to compare costs.
+
 ## Reading the evidence
 
 - Frame metrics cover the selected frame numbers and generations. Entity and resource filters narrow work only. Warmup and partial frames are excluded unless `--include-boundaries` is set. Losses, discontinuities, trigger records and missing links describe the whole file. End losses are cumulative.
@@ -121,7 +141,10 @@ node godot-client/tools/alloy/weather_inputs.mjs --install $gameRoot --dense .ca
 pwsh -File godot-client/tools/alloy/work_trace/check-ice.ps1 -BuildRoot $buildRoot -Install $gameRoot -WindowAreas $areas
 ```
 
-[Publication counts](publication_counts.py) checks each update against the following inputs before reporting totals. It fails on missing or repeated updates, an incomplete trace, extra work or missing work. To compare two saved counter files, run `py -3.12 publication_counts.py effects.jsonl lights.jsonl`. Use `--baseline` only for `136ac38a` with the same fixtures and the trace markers for lamp plans, lamp definitions and rig searches. Use `--original` for the 23 updates at `88596083`. Use `--before-expansion` for the 43 updates at `359b5f12`. Use `--before-walk` only for a control with the current 52 stages and counters but the original clip and visibility reads. Current captures must include all 52 stages.
+[Publication counts](publication_counts.py) checks each update against the following inputs before reporting totals. It fails on missing or repeated updates, an incomplete trace, extra work or missing work. To compare two saved counter files, run `py -3.12 publication_counts.py effects.jsonl lights.jsonl`. Use `--baseline` only for `136ac38a` with the same fixtures and the trace markers for lamp plans, lamp definitions and rig searches. Use `--original` for the 23 updates at `88596083`. Use `--before-expansion` for the 43 updates at `359b5f12`. Use `--before-walk` for the 52-stage control before clip and visibility changes or `--prior` for `f314d057`. Use `--before-delta` for the 61-stage instrumented control before the receiver changes. Current captures must include all 61 stages.
+
+- Five `delta-lamps-*` stages send 48 rows, repeat the same acknowledged array 32 times, replace it with equal data, edit it in place through the ordinary API and restore the earlier value. Only the repeat stage can skip the scan. [UI header checks](../ui_header_check.gd) exercise real wire framing and reject reuse on direct input, a fresh array or a completed commit.
+- The four `delta-*` actor stages start with four admitted creatures, change only names for 16 updates, verify a settled planner and exercise invalidation on a separate actor. Each name update still requires four combat synchronizations, four notifications and six native animation requests and callbacks. A new ID, changed equipment, a nested edit, a different disclosure lifetime and reappearance after removal must all hash. [Work trace checks](../work_trace_check.gd) independently count the actual visibility reads with tracing on and off.
 
 - A bow with six installed arrow models is offered before binding, then retried on binding. The first successful offer must send six prefetches. All 32 unchanged advances must run without revisiting the hints. Re-equipping the bow and replacing the ammunition table each revisit the six accepted hints without another native prefetch.
 - Four actors advance through 51 syncs, including stationary updates at fixed and fractional intervals, a turn, a correction, a changed step and a fresh native admission. Each `motion.input` compares the exact scalar inputs with the previous accepted submission for that admission. `motion.field` names the inputs that changed, including the step when it changes alongside other inputs. The trace omits raw motion values. Multiple fields can change in one submission. It never skips the native call. The diagnostic comparison has its own span.

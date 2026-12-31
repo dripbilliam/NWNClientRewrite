@@ -36,6 +36,8 @@ if ($WindowAreas) {
     $scripts += 'systems/model_rigs.gd','systems/native_render/projectile_world.gd'
     $scripts += 'systems/combat_animation.gd','systems/native_data/stock_gait_presentation.gd'
     $scripts += 'systems/native_render/combat_presentation.gd','systems/native_render/creature_look_targets.gd'
+    $scripts += 'systems/native_render/live_world_support.gd','systems/native_render/live_world_quiescent_candidate.gd'
+    $scripts += 'systems/native_render/live_world_pending_appearances.gd','systems/native_render/perception_visuals.gd'
 }
 foreach ($relative in $scripts) {
     $staged = [IO.File]::ReadAllText("$project/$relative").ReplaceLineEndings()

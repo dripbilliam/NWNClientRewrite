@@ -158,6 +158,45 @@ For each visibility case, two observers share two positions across 16 updates. O
 
 The existing actor checks passed, including 972 gait requests, 80 provider comparisons, 132 playback rows, 13 target cases, native movement, equipment and footfalls. These tests establish functional counts. No live performance comparison ran while the user's game was open.
 
+### December 31 snapshot costs and native zones
+
+**Protocol processing showed the largest increase on slow walking frames.** The [analysis tool](../godot-client/tools/alloy/work_trace/README.md#saved-frame-drops-and-native-zones) matched four saved v0.18.6 DensePerf runs to the driver's crowd and map windows. The trial and process pairs in chronological order were `3814f7e975` / 26808, `1e892f26b7` / 15296, `605bf18b1a` / 40944 and `ff8007a28a` / 40728. Each used 3440×1369, four shadowed point lights and continuous sun shadow coverage.
+
+Of 36 complete focused windows, 24 lay entirely inside the walking samples. The 11 saved peaks above 40 ms all fell outside those samples. The driver restores and resizes the window between phases. The logs cannot isolate the cause of those stalls. For example, the 58.832 ms peak at frame 3211 in process 40728 followed the crowd endpoint at 3143 and preceded the map start at 3493.
+
+The 24 windows contained 16,160 presented intervals, including 866 at least 18 ms long. Detailed records cover 204 selected incident peaks. The table compares their means with the averages over all intervals, including slow ones. Protocol exceeded or equaled 2 ms on 89 of 100 crowd peaks and 98 of 104 map peaks. The longest saved peak in these windows was 24.653 ms.
+
+| Stage | All intervals, ms | Saved peaks, ms | Maximum among peaks, ms |
+| --- | ---: | ---: | ---: |
+| Protocol | 0.277 | 3.630 | 8.320 |
+| World request | 2.837 | 3.120 | 6.480 |
+| Pose inputs | 2.511 | 2.567 | 4.564 |
+| Actors | 2.058 | 2.499 | 5.611 |
+| Effect visuals | 1.737 | 2.036 | 2.988 |
+| Movement | 1.264 | 1.305 | 2.338 |
+| Presentation | 0.980 | 1.010 | 1.429 |
+
+**Sustained costs.** The full eight walks include 22,706 presentations. Across those endpoints, world requests averaged 2.833 ms per presentation. Among the 79 CX CPU zones, Alloy averaged 1.919 ms, Vulkan 1.545 ms, Anim 1.214 ms and Seam 0.713 ms. The zones nest. Graphics averaged 10.826 ms over 22,630 reported intervals. Among 35 GPU labels the largest totals per presentation were deferred point lighting (`def walk`, 3.522 ms), water (1.858 ms), post (1.399 ms) and G-buffer (1.105 ms). GPU timestamps arrive late and can include waits. CPU and GPU times overlap.
+
+**Backend changes and controlled verification.** [Publication counts](../godot-client/tools/alloy/work_trace/README.md#effect-and-lighting-counts) now checks 61 stages. The instrumented control and updated receiver each passed their own expectations and failed the other's. These runs used the installed content in the windowless v0.18.6 host.
+
+| Controlled event | Control | Expected | Observed |
+| --- | ---: | ---: | ---: |
+| 32 repeated acknowledged headers, 48 lamp rows visited per scan | 1,536 | 0 | 0 |
+| Fresh equal list, mutable edit and restoration, rows visited | 144 | 144 | 144 |
+| 16 name updates on four installed actors, model hashes | 64 | 0 | 0 |
+| Same updates with an unsettled planner, prior keys copied | 64 | 0 | 0 |
+| One settled update, prior keys copied | 4 | 4 | 4 |
+| Same 16 updates, combat synchronizations / notifications | 64 / 64 | 64 / 64 | 64 / 64 |
+| Native clip reads / requests / callbacks | 96 / 96 / 96 | 96 / 96 / 96 | 96 / 96 / 96 |
+| Separate perception fixture, dictionary reads per three deliveries | 18 | 12 | 12 |
+
+Across the four full trial sessions, the bridge reported area reuse on all 2,550 deltas and UI reuse on 2,503. This establishes how often the reference path was used. Only the controlled fixture establishes the count of lamp rows saved.
+
+The lamp owner accepts reuse only after scanning the same acknowledged array in a validated wire commit. Mutable input clears that proof. Ordinary switch, table and native light updates remain live. The actor receiver still serializes model inputs. It retains the last exact byte sequence alongside the digest on each desired actor row, 9,252 bytes of payload across these four actors. It avoids hashing only on a byte match. Nested gear changes, lifetime changes and ID reuse all recomputed the key. The two walkers and their robes plus two idle bodies still make six playback requests per update. CX refreshes active runs and delivers animation events even when the gameplay transform is unchanged.
+
+The [new snapshot spans](../godot-client/tools/alloy/work_trace/README.md#snapshot-processing) break down synchronous commits. These counters exercise the receiver and separate header and perception checks. They do not measure the full live UI or establish an FPS gain. The timing observations above predate these edits. No new timing was collected while a user game was open.
+
 ### December 31 actor worker scaling
 
 The live client already uses the C++ movement kernel. I tested a private
