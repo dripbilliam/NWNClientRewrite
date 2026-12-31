@@ -111,6 +111,27 @@ View lights retain native curve validation. Recreating the selected light's owne
 
 All 23 controlled updates passed. The old scripts failed the new expectations. The existing installed prop light, caster, staged and packed effects, fog, vision and attachment checks also passed. These are counts of specific operations. No live frame times, GPU savings or comparison with stock NWN were measured in this batch.
 
+### December 31 projectile and actor counts
+
+The extended [work checks](../godot-client/tools/alloy/work_trace/README.md#effect-and-lighting-counts) now cover 43 controlled updates. The comparisons below used the same installed assets, fixture inputs and count markers with and without each NWNAnalog change. The host, native Rust and CX sources are unchanged.
+
+| Controlled event | Counted work | Before | Expected after | Observed after |
+| --- | --- | ---: | ---: | ---: |
+| 32 unchanged bow updates | Calls to the script's `ensure_models` | 32 | 0 | 0 |
+| Same updates, six arrow models | Script checks for accepted model hints | 192 | 0 | 0 |
+| Same updates | Native model prefetch requests | 0 | 0 | 0 |
+| Four walking equipment handoff samples | Native time and length queries | 12 | 4 | 4 |
+
+`projectile_world.gd` retries pending hints and remembers successful ones for the current equipment, pair of tables and area generation. The first bound update still prefetches all six models. Both re-equipping and table replacement revisit the hints. Actual projectile acquisition is unchanged.
+
+The active primary animation owner returns both fields in one CX call. `model_rigs.gd` and `native_render/live_world.gd` consume that single result only for the same bound, following primary piece, event owner and matching clip. Other rigs keep the independent checks. Each sample saw a new walking time below the clip length. The installed equipment tests separately exercise real replacements, changed bodies and clips, a replacement during removal and a new disclosure.
+
+Across 51 scene advances, four actors supplied 204 motion rows. Comparing exact inputs within each admission found 109 identical, 87 with only a different millisecond step, seven with changed gameplay fields and one fresh admission. All 32 stationary inputs at fixed 16 ms repeated. At a nominal 60 Hz only 44 of 120 repeated because the integer step varies. The backend still sends all motion inputs. CX receives the step for procedural movement. The 11 pose submissions and zero wind changes matched the scripted events.
+
+The 38 stationary steps each have four bodies and two robes. The fixture predicted and observed 228 clip reads, 228 playback requests and 228 callbacks. It checks actor, slot, query site and event role. CX still handles playback state and callbacks.
+
+The [frame cost report](../godot-client/tools/alloy/work_trace/README.md#frame-costs) separates frame-owner and other thread work and tracks 13 world stages. Offline tests verify attribution and missing-data handling. The installed functional checks ran headless with no live timing while a user game was open. These results establish call reductions only. The live cost of repeated motion and the impact on frame pacing remain unmeasured.
+
 ### December 31 actor worker scaling
 
 The live client already uses the C++ movement kernel. I tested a private

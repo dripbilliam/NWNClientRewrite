@@ -82,6 +82,9 @@ func alloy_animation_event(generation: int, id: int, binding: int, index: int, e
 	if index < 0 or index >= entry.models.size() or event_name.is_empty(): return false
 	var model: Dictionary = entry.models[index]
 	var serial := int(model.get("play_serial", 0))
+	if Trace.active:
+		Trace.event("animation.arrival", id, -1, -1, -1, "%d:%s" % [index, event_name],
+			"model_rigs.gd:alloy_animation_event", "primary" if model.get("event_source", false) else "follower")
 	# The model callback gets the original Gob event, including lifecycle
 	# notifications. Only the designated gameplay source owns combat/audio.
 	if model_event.has_connections():
@@ -538,11 +541,26 @@ func alloy_actor_part_pose(id: int, index: int, part: String) -> Array:
 	return []
 
 func playback_state(id: int,model_index: int) -> Dictionary:
+	return sample_playback(id, model_index, false)
+
+func sample_playback(id: int, model_index: int, include_primary_length: bool) -> Dictionary:
 	if not entities.has(id) or model_index<0 or model_index>=entities[id].models.size(): return {}
 	var model: Dictionary=entities[id].models[model_index]
 	var clip := str(model.get("clip",""))
-	var phase := maxf(0.0, _alloy_animation(model_index, clip)[0]) if _alloy_generation >= 0 and id == _alloy_object else float(model.get("last_time",0.0))
-	return {"clip":clip,"time":phase,"serial":int(model.get("play_serial",0))}
+	var phase: float
+	var serial := int(model.get("play_serial", 0))
+	if _alloy_generation >= 0 and id == _alloy_object:
+		var sample := _alloy_animation(model_index, clip, "model_rigs.gd:playback_state")
+		phase = maxf(0.0, sample.x)
+		# CX resolves both fields against the same live run. The caller still
+		# checks the requested clip before using this single handoff sample.
+		if include_primary_length and model_index == 0 and not clip.is_empty() and _actor_events_bound \
+				and not _binding_initial_runs and model.get("alloy_piece") == 0 \
+				and model.get("event_source", false) and _follows_playback(model):
+			return {"clip":clip, "time":phase, "serial":serial, "primary_length":maxf(0.0, sample.y)}
+	else:
+		phase = float(model.get("last_time", 0.0))
+	return {"clip":clip, "time":phase, "serial":serial}
 
 # The native particle stream consumes clip and time synchronously before
 # calling another emitter. Reuse the container only, never the sampled values.
@@ -554,7 +572,7 @@ func _particle_playback(id: int, model_index: int) -> Dictionary:
 	if entity == null or model_index < 0 or model_index >= entity.models.size(): return EMPTY
 	var model: Dictionary = entity.models[model_index]
 	_particle_clock_sample.clip = str(model.get("clip", ""))
-	_particle_clock_sample.time = maxf(0.0, _alloy_animation(model_index, _particle_clock_sample.clip)[0]) if _alloy_generation >= 0 and id == _alloy_object else float(model.get("last_time", 0.0))
+	_particle_clock_sample.time = maxf(0.0, _alloy_animation(model_index, _particle_clock_sample.clip, "model_rigs.gd:_particle_playback")[0]) if _alloy_generation >= 0 and id == _alloy_object else float(model.get("last_time", 0.0))
 	return _particle_clock_sample
 
 func set_manual_pose(id: int, node: Node3D, position: Vector3, quaternion: Quaternion) -> bool:
@@ -858,8 +876,8 @@ static func _follows_playback(model: Dictionary) -> bool:
 
 func _auxiliary_clip(model: Dictionary, name: String) -> String:
 	if model.has("alloy_piece"):
-		if _alloy_animation(model.alloy_piece, name)[1] >= 0.0: return name
-		return "default" if _alloy_animation(model.alloy_piece, "default")[1] >= 0.0 else ""
+		if _alloy_animation(model.alloy_piece, name, "model_rigs.gd:_auxiliary_clip")[1] >= 0.0: return name
+		return "default" if _alloy_animation(model.alloy_piece, "default", "model_rigs.gd:_auxiliary_clip")[1] >= 0.0 else ""
 	if model.names.has(name) or not _deferred_clip(model, name).is_empty():
 		return name
 	# Robe and cloak (0x14099fadf/0x14099fb64) and tail and wing
@@ -912,7 +930,7 @@ func _sync_pole_idle(entry: Dictionary, model: Dictionary, owner: CreatureBodyPl
 	if desired.is_empty(): return
 	var flags := 8 | (2 if immediate else 0)
 	if bound:
-		if model.play_animation.call(desired, model.speed, flags, _alloy_animation(model.alloy_piece, clip)[0]):
+		if model.play_animation.call(desired, model.speed, flags, _alloy_animation(model.alloy_piece, clip, "model_rigs.gd:_sync_pole_idle")[0]):
 			model.pole_idle = desired
 	elif owner.play(desired, owner.speed, flags, owner.time): model.pole_idle = desired
 
@@ -1148,7 +1166,7 @@ func clear_attack_overlays(id: int) -> void:
 	# Parts wrapper removes the same named run from its members first.
 	for original in ["xbowr", "plpause1"]:
 		var name := _remapped_animation_name(entry, original)
-		var phase := _alloy_animation(0, name)[0] if _alloy_generation >= 0 and id == _alloy_object else primary.retained_clip_time(name)
+		var phase := _alloy_animation(0, name, "model_rigs.gd:clear_attack_overlays")[0] if _alloy_generation >= 0 and id == _alloy_object else primary.retained_clip_time(name)
 		if phase <= 0.0:
 			continue
 		for index in _attack_overlay_models(entry):
@@ -1207,7 +1225,7 @@ func request_moving_melee(id: int, name: String) -> bool:
 		return true
 	# Parts sends the primary Gob's active phase to the robe and cloak first.
 	# The inherited body request retains its existing run or starts at zero.
-	var start := maxf(0.0, _alloy_animation(0, name)[0]) if _alloy_generation >= 0 and id == _alloy_object else primary.retained_clip_time(name)
+	var start := maxf(0.0, _alloy_animation(0, name, "model_rigs.gd:request_moving_melee")[0]) if _alloy_generation >= 0 and id == _alloy_object else primary.retained_clip_time(name)
 	var admitted := false
 	for index in _attack_overlay_models(entry):
 		var model: Dictionary = entry.models[index]
@@ -1244,7 +1262,7 @@ func retained_animation_time(id: int, animation: int) -> float:
 		var model: Dictionary = entities[id].models[index]
 		if not model.get("event_source", false): continue
 		if _alloy_generation >= 0 and id == _alloy_object:
-			return maxf(0.0, _alloy_animation(index, name)[0])
+			return maxf(0.0, _alloy_animation(index, name, "model_rigs.gd:retained_animation_time")[0])
 		if model.has("stock_body_owner"):
 			return model.stock_body_owner.retained_clip_time(name)
 		if model.clip == name and is_instance_valid(model.player) and model.player.is_playing():
@@ -1375,11 +1393,11 @@ func _dispatch_playback(id: int, animation: int, speed: float, loop_override: Va
 
 # The two raw results have different meanings. An idle clip still has a
 # length. A live run can retain its source after an add-in is removed.
-func _alloy_animation(index: int, name: String) -> Vector2:
+func _alloy_animation(index: int, name: String, site: String = "model_rigs.gd:_alloy_animation") -> Vector2:
 	const MISSING := Vector2(-1.0, -1.0)
 	if not alloy_error.is_empty(): return MISSING
 	var trace := Trace.begin("animation.times", _alloy_object, -1, -1, -1, "%d:%s" % [index, name],
-		"model_rigs.gd:_alloy_animation") if Trace.active else 0
+		site) if Trace.active else 0
 	var times: Variant = ClassDB.class_call_static(&"NwnAlloy", &"animation_times", _alloy_generation,
 		_alloy_object, index, name)
 	if trace: Trace.end(trace, "read" if times is Vector2 else "failed")
@@ -1412,7 +1430,7 @@ func _model_clip_length(id: int, index: int, model: Dictionary, name: String) ->
 	if not _follows_playback(model):
 		return 0.0
 	if _alloy_generation >= 0 and _alloy_object == id:
-		return maxf(0.0, _alloy_animation(index, name)[1])
+		return maxf(0.0, _alloy_animation(index, name, "model_rigs.gd:_model_clip_length")[1])
 	var deferred_clip := _deferred_clip(model, name)
 	if not deferred_clip.is_empty():
 		return maxf(0.001, float(deferred_clip.length))

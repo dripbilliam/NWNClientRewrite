@@ -33,6 +33,7 @@ if ($WindowAreas) {
     $areas = (Resolve-Path -LiteralPath $WindowAreas).Path
     $cases += 'publication_count_check','light_publication_check'
     $scripts += 'tools/alloy/publication_count_check.gd','tools/alloy/light_publication_check.gd','tools/alloy/blind_lights_check.gd'
+    $scripts += 'systems/model_rigs.gd','systems/native_render/projectile_world.gd'
 }
 foreach ($relative in $scripts) {
     $staged = [IO.File]::ReadAllText("$project/$relative").ReplaceLineEndings()

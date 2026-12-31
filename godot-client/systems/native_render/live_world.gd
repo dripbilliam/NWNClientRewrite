@@ -537,11 +537,19 @@ func _equipment_gait(id: int, prior: Node3D, next: Node3D, wanted: Dictionary) -
 	var movement: Dictionary = motion.objects.get(id, {})
 	var code := int(movement.get("animation", -1))
 	if not movement.get("active", false) or not Motion.path_animation(code): return {}
-	var clock: Dictionary = prior.rigs.playback_state(id, 0)
-	if clock.is_empty() or clock.clip != prior.rigs.clip_name(id, code) or clock.time <= 0.0 \
-			or not is_equal_approx(clock.time, prior.rigs.retained_animation_time(id, code)): return {}
-	return {"code":code, "clip":clock.clip, "time":clock.time, "movement":movement,
-		"length":prior.rigs.primary_clip_length(id, code)}
+	const ActorRigs := preload("res://systems/model_rigs.gd")
+	var rigs = prior.rigs
+	var canonical: bool = rigs.get_script() == ActorRigs
+	var clock: Dictionary = rigs.sample_playback(id, 0, true) if canonical else rigs.playback_state(id, 0)
+	if clock.is_empty() or clock.clip != rigs.clip_name(id, code) or clock.time <= 0.0: return {}
+	var length: float
+	if canonical and clock.has("primary_length"):
+		length = clock.primary_length
+	else:
+		# Other event sources and unbound gameplay clocks can disagree.
+		if not is_equal_approx(clock.time, rigs.retained_animation_time(id, code)): return {}
+		length = rigs.primary_clip_length(id, code)
+	return {"code":code, "clip":clock.clip, "time":clock.time, "movement":movement, "length":length}
 
 func received_desired_row(object: Dictionary,key: String,late_delta_candidate: bool=false) -> Dictionary:
 	var wanted := {"object":object,"key":key}

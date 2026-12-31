@@ -4,6 +4,8 @@ import argparse
 import csv
 import json
 import sqlite3
+from collections import Counter
+from itertools import groupby
 from pathlib import Path
 
 from capture import capture, frame_summary, require
@@ -61,6 +63,134 @@ def gauges(db, where, params):
         GROUP BY x.op,x.result ORDER BY x.op,x.result""", params)]
 
 
+def ambiguous_spans(db, clean):
+    # A causal parent can differ from the execution stack. Check the whole
+    # thread before filtering. An unexplained overlap would charge two owners.
+    rows = db.execute("""
+        WITH spans AS (
+            SELECT x.seq,x.thread,x.start,x.start+x.ticks AS finish,x.selfTicks,
+                   max(x.start+x.ticks) OVER (
+                       PARTITION BY x.seq,x.thread ORDER BY x.start,x.id
+                       ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior
+            FROM facts x WHERE x.ticks>0 AND x.seq BETWEEN ? AND ?
+        )
+        SELECT s.seq,s.thread FROM spans s JOIN frames f ON s.seq=f.seq
+        GROUP BY s.seq,s.thread
+        HAVING min(start)<f.tick OR max(finish)>f.tickEnd
+            OR sum(selfTicks)<>sum(max(0,finish-max(start,ifnull(prior,start))))
+    """, (min(clean), max(clean)))
+    return {(seq, thread) for seq, thread in rows if seq in clean}
+
+
+def frame_operation(rows, frame, ambiguous, scale):
+    """One operation on one side of the frame, with separate unit and time leaders."""
+    totals = dict(slow=frame["ms"] >= 18, samples=0, timed=0, units=0, selfTicks=0, selfAllocated=0)
+    units, ticks = Counter(), Counter()
+    for row in rows:
+        identity = (row["entity"], row["life"], row["source"], row["sourceLife"])
+        for field in ("samples", "timed", "units"):
+            totals[field] += row[field]
+        units[identity] += row["units"]
+        ticks[identity] += row["selfTicks"] or 0
+        for field in ("selfTicks", "selfAllocated"):
+            if (row["seq"], row["thread"]) in ambiguous or row[field] is None:
+                totals[field] = None
+            elif totals[field] is not None:
+                totals[field] += row[field]
+
+    def leader(contributions, factor):
+        owners = Counter()
+        for key, amount in contributions.items():
+            owners[key[:2]] += amount
+        owner = max(owners, key=owners.get)
+        source = max((k for k in contributions if k[:2] == owner), key=contributions.get)
+        return dict(frame=frame["frame"], generation=frame["generation"],
+                    entity=owner[0], life=owner[1], source=source[2], sourceLife=source[3],
+                    entityShare=owners[owner]*factor, sourceShare=contributions[source]*factor)
+
+    totals["unitPeak"] = leader(units, 1)
+    totals["selfMs"] = None if totals["selfTicks"] is None else totals["selfTicks"]*scale
+    if totals["selfMs"] is not None:
+        totals["timePeak"] = leader(ticks, scale)
+    return totals
+
+
+def operation_distribution(op, active, n, slow):
+    # Sparse nearest ranks: each clean frame with no matching record adds
+    # one zero. A recorded but unmeasured call is never converted to zero.
+    result = dict(op=op, activeFrames=len(active), samples=sum(r["samples"] for r in active),
+                  timed=sum(r["timed"] for r in active))
+    for key, suffix in (("units", "Units"), ("selfMs", "SelfMs"), ("selfAllocated", "SelfAllocated")):
+        known = all(r[key] is not None for r in active)
+        values = sorted(r[key] for r in active) if known else []
+        index = (95*n+99)//100 - 1 - (n-len(active))
+        result["p95"+suffix] = (values[index] if index >= 0 else 0) if known else None
+        result["peak"+suffix] = values[-1] if known else None
+        result["mean"+suffix] = sum(values)/n if known else None
+        for label, is_slow, count in (("slow", True, slow), ("fast", False, n-slow)):
+            result[label+suffix] = (sum(r[key] for r in active if r["slow"] == is_slow)/count
+                                    if known and count else None)
+        result["excess"+suffix] = (result["slow"+suffix]-result["fast"+suffix]
+                                   if known and 0 < slow < n else None)
+    result["unitPeak"] = max(active, key=lambda r: r["units"])["unitPeak"]
+    result["timePeak"] = (max(active, key=lambda r: r["selfMs"])["timePeak"]
+                          if result["peakSelfMs"] is not None else None)
+    return result
+
+
+def frame_costs(db, where, params, frames):
+    clean = {f["seq"]: f for f in frames if f["ms"] > 0 and f["tickEnd"] > f["tick"]
+             and f["thread"] > 0 and not f["lost"] and f["reason"] not in ("warmup", "partial")}
+    slow = sum(f["ms"] >= 18 for f in clean.values())
+    ambiguous = ambiguous_spans(db, clean) if clean else set()
+    result = dict(cleanFrames=len(clean), excludedFrames=len(frames)-len(clean),
+                  slowFrames=slow, fastFrames=len(clean)-slow,
+                  ambiguousThreadFrames=len(ambiguous), owner=[], other=[])
+    if not clean:
+        return result
+    for f in clean.values():
+        for role in ("ownerWork", "otherWork"):
+            f[role] = dict(samples=0, timed=0, units=0, measuredSelfMs=None, measuredAllocated=None)
+    # Keep a single operation's active frames in memory. Group by physical
+    # thread first so complementary worker work cannot hide an overlap.
+    rows = db.execute(f"""
+        SELECT x.thread=f.thread AS owner,x.op,x.seq,x.thread,{RELATION},
+               count(*) AS samples,count(x.selfTicks) AS timed,sum(x.count) AS units,
+               CASE WHEN count(x.selfTicks)=count(*) THEN sum(x.selfTicks) END AS selfTicks,
+               CASE WHEN count(x.selfAllocated)=count(*) THEN sum(x.selfAllocated) END AS selfAllocated
+        FROM facts x JOIN frames f ON x.seq=f.seq WHERE {where}
+        GROUP BY owner,x.op,x.seq,x.thread,{RELATION}
+        ORDER BY owner,x.op,x.seq,x.thread,{RELATION}
+    """, params)
+    for (owner, op), group in groupby(rows, lambda r: (r["owner"], r["op"])):
+        role = "owner" if owner else "other"
+        active = []
+        for seq, records in groupby(group, lambda r: r["seq"]):
+            if seq not in clean:
+                continue
+            item = frame_operation(records, clean[seq], ambiguous, params["scale"])
+            active.append(item)
+            work = clean[seq][role+"Work"]
+            for name in ("samples", "timed", "units"):
+                work[name] += item[name]
+            for key, label in (("selfMs", "measuredSelfMs"), ("selfAllocated", "measuredAllocated")):
+                if item[key] is not None:
+                    work[label] = (work[label] or 0) + item[key]
+        if active:
+            result[role].append(operation_distribution(op, active, len(clean), slow))
+    def rank(row):
+        excess = row["excessSelfMs"]
+        if excess is not None:
+            return 2, excess, row["peakSelfMs"]
+        if row["peakSelfMs"] is not None:
+            return 1, row["peakSelfMs"], row["peakUnits"]
+        return 0, row["excessUnits"] or 0, row["peakUnits"]
+
+    for role in ("owner", "other"):
+        result[role].sort(key=rank, reverse=True)
+    return result
+
+
 def analyze(db, info, args):
     filters, where, frames = select(db, args)
     params = dict(filters, frames=len(frames), scale=1000/info["header"]["frequency"], limit=args.top)
@@ -80,6 +210,7 @@ def analyze(db, info, args):
         f["work"] = by_seq.get(f["seq"], dict(samples=0, units=0, timed=0))
     result = dict(capture=info, filters=filters, summary=frame_summary(frames), frames=frames,
                   top=args.top, operations=groups("x.op", full=True))
+    result["frameCosts"] = frame_costs(db, where, params, frames)
     result["gauges"] = gauges(db, where, params)
     result["sites"] = groups("x.op,x.site")
     result["threads"] = groups("x.thread,x.op")
@@ -128,7 +259,7 @@ def analyze(db, info, args):
     if filters:
         result["events"] = query(f"""
             SELECT {EVENT} FROM facts x WHERE {where} ORDER BY x.seq,x.start,x.id LIMIT :limit""")
-    result["candidates"] = candidates(db, where, params, groups)
+    result["candidates"] = candidates(db, where, params, groups, info["header"]["mode"])
     return result
 
 
@@ -156,10 +287,10 @@ def check_counts(db, path, info):
     return sorted(checks, key=lambda r: abs(r["delta"]), reverse=True)
 
 
-def candidates(db, where, params, groups):
+def candidates(db, where, params, groups, mode):
     # Identical observed fields do not prove identical inputs. Count actual
     # invocations only. A counter of 10 draws isn't 10 duplicate submissions.
-    repeats = [dict(r) for r in db.execute(f"""
+    repeats = [] if mode == "counters" else [dict(r) for r in db.execute(f"""
         SELECT {DETAIL}, x.frame,x.result,x.value,count(*) AS samples,
                sum(x.selfTicks)*:scale AS selfMs, min(x.id) AS example
         FROM facts x WHERE {where} AND (x.entity>=0 OR x.resource<>'')
@@ -261,6 +392,36 @@ def table(title, rows, columns=None):
     return "\n".join(out)+"\n"
 
 
+def cost_tables(data):
+    costs = data["frameCosts"]
+    out = ["## Per-frame operation costs\n",
+           f"{costs['slowFrames']} slow intervals (≥18 ms), {costs['fastFrames']} faster intervals, "
+           f"{costs['excludedFrames']} excluded. Warmup, partial, lost and invalid intervals are excluded.\n"]
+    if not costs["cleanFrames"]:
+        return out + ["No complete, loss-free intervals for frame attribution.\n"]
+    out.append("Excess is the slow mean minus the faster mean. Quiet intervals contribute zero. "
+               "Self time measures elapsed work, including waits. Only the frame CPU field measures thread CPU. "
+               "Other threads may run in parallel. A missing observation leaves that operation's cost unavailable. "
+               "Peak shares are amounts in the stated metric. Differences describe these recorded intervals "
+               "and cannot establish causality.\n")
+    if costs["ambiguousThreadFrames"]:
+        out.append(f"**Overlapping or out-of-frame spans** affected {costs['ambiguousThreadFrames']} "
+                   "thread and frame combinations. Their costs are withheld here. Raw totals elsewhere can overlap.\n")
+    for role, title in (("owner", "Frame owner"), ("other", "Other threads combined")):
+        rows = costs[role][:data["top"]]
+        if not rows:
+            continue
+        out.append(table(title, rows, "op activeFrames meanUnits p95Units peakUnits excessUnits fastSelfMs slowSelfMs "
+                         "excessSelfMs p95SelfMs peakSelfMs p95SelfAllocated peakSelfAllocated"))
+        peaks = []
+        for row in rows:
+            for metric, key in (("units", "unitPeak"), ("self ms", "timePeak")):
+                if row[key]:
+                    peaks.append(dict(op=row["op"], metric=metric, **row[key]))
+        out.append(table(title+" · largest entity and its leading source at each peak", peaks))
+    return out
+
+
 def markdown(data):
     info = data["capture"]
     hdr = info["header"]
@@ -270,7 +431,8 @@ def markdown(data):
            f"end losses {cell(info['endLosses'])}, "
            f"discontinuities {info['discontinuities']}, missing parents {info['missingParents']}, "
            f"missing roots {info['missingRoots']}, conflicting roots {info['conflictingRoots']}.\n",
-           f"Filters {cell(data['filters'])}. Top {data['top']} rows by observed self time then count. "
+           f"Filters {cell(data['filters'])}. Top {data['top']} rows by slow-frame excess for frame costs, "
+           "otherwise by observed self time then count. "
            "Frame totals cover entire selected frames. Work totals follow the event filters. "
            "Thread times can overlap. A dash means unavailable.\n",
            table("Frame coverage", [data["summary"]])]
@@ -278,11 +440,15 @@ def markdown(data):
     peaks = sorted(intervals, key=lambda r: r["ms"], reverse=True)[:min(data["top"],10)]
     if hdr["mode"] == "counters":
         out.append("Counters combine equivalent keys. Units count work. The last value in a bucket "
-                   "cannot identify every part or resource type. Select Full for individual spans and parents.\n")
+                   "cannot identify every part or resource type. Duplicate detection is unavailable. "
+                   "Select Full for individual spans and parents.\n")
     if not info["closed"]:
         out.append("This file has no end marker. Results cover complete records available at read time.\n")
-    out.append(table("Longest frame intervals", [dict(f, **f["work"]) for f in peaks],
-                     "generation frame ms cpuMs gcMs allocated lost samples units selfMs reason"))
+    out.append(table("Longest frame intervals",
+                     [dict(f, ownerMs=f.get("ownerWork", {}).get("measuredSelfMs"),
+                           otherMs=f.get("otherWork", {}).get("measuredSelfMs")) for f in peaks],
+                     "generation frame ms cpuMs gcMs allocated lost ownerMs otherMs reason"))
+    out.extend(cost_tables(data))
     if data.get("expectations"):
         out.append(table("Expected work across the whole capture", data["expectations"]))
     if info["triggers"]:

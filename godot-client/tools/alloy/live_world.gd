@@ -77,6 +77,9 @@ var _admitted_at: Dictionary[int, int] = {}
 # Keep only numbers for tracing. The desired row may already be a replacement
 # when a previous physical owner is released.
 var _trace_lifetimes: Dictionary[int, int] = {}
+# Diagnostic snapshots belong to a single native admission. Keep exact raw
+# scalar types and signed zeroes, never references to mutable movement rows.
+var _trace_motion: Dictionary[int, Array] = {}
 var _trace_revision := -1
 var _trace_removed := -1
 var _trace_removed_life := -1
@@ -1312,6 +1315,7 @@ func _remove_actor(id: int, resume_gameplay := false) -> bool:
 	_highlight_inputs.erase(id)
 	_actors.erase(id)
 	_admitted_at.erase(id)
+	_trace_motion.erase(id)
 	placement_revision += 1
 	if Trace.active or not _trace_lifetimes.is_empty(): _trace_withdrawal(id, owner, life, "live_world.gd:_remove_actor")
 	var world = instance_from_id(_owner_id)
@@ -1325,7 +1329,7 @@ func _remove_actor(id: int, resume_gameplay := false) -> bool:
 # Called only after this lifetime passes the session's disclosure gate.
 # The appearance owner already selected the model, bitmap and master rows.
 static func admit_actor(generation: int, id: int, instance: AnimatedModel, plan: Array, movement: Dictionary,
-		appearance: int, animation: int, step_ms: int) -> String:
+		appearance: int, animation: int, step_ms: int, motion_observer: Variant = null) -> String:
 	if id != instance.object_id or instance.retired or plan.is_empty(): return "Missing native actor plan for " + str(id)
 	if not plan[0] is Dictionary: return "Missing native root for " + str(id)
 	var programmed := instance.has_meta(GoreModel.BODY_PARTS_REVISION)
@@ -1352,6 +1356,9 @@ static func admit_actor(generation: int, id: int, instance: AnimatedModel, plan:
 				part, point.x, point.y, point.z)
 			if not error.is_empty(): break
 	if error.is_empty(): error = publish_actor_motion(generation, id, movement, appearance, animation, step_ms)
+	# Record the submitted row before model binding can dispatch callbacks.
+	if error.is_empty() and motion_observer != null:
+		motion_observer._trace_motion_input(id, movement, appearance, animation, step_ms)
 	return _seal_models(generation, id, instance, plan.size(), error)
 
 static func _admit_item(generation: int, id: int, instance: AnimatedModel, plan: Array, pose: Dictionary) -> String:
@@ -1435,10 +1442,27 @@ static func publish_actor_motion(generation: int, id: int, movement: Dictionary,
 	var desired: Vector3 = movement.position
 	# The visual animation word can already differ from the resting base.
 	# CX reads the waypoint count and both factors and selects the gait itself.
-	return ClassDB.class_call_static(BACKEND, &"actor_motion", generation, id, appearance,
+	var trace := Trace.begin("motion.publish", id, -1, -1, -1, "", "live_world.gd:publish_actor_motion") if Trace.active else 0
+	var error: String = ClassDB.class_call_static(BACKEND, &"actor_motion", generation, id, appearance,
 		animation, movement.walkRate, movement.runRate, movement.path.size(),
 		movement.script, movement.newPath, movement.factor, movement.acceleration, step_ms,
 		desired.x, desired.y, movement.correction)
+	if trace: Trace.end(trace, "submitted" if error.is_empty() else "failed")
+	return error
+
+func _trace_motion_input(id: int, movement: Dictionary, appearance: int, animation: int, step_ms: int) -> void:
+	# Isolate the cost of this diagnostic from native motion submission.
+	var trace := Trace.begin("motion.input", id, -1, -1, -1, "", "live_world.gd:_trace_motion_input")
+	var previous: Variant = _trace_motion.get(id)
+	var desired: Vector3 = movement.position
+	var fields := var_to_bytes([appearance, animation, movement.walkRate, movement.runRate,
+			movement.path.size(), movement.script, movement.newPath, movement.factor,
+			movement.acceleration, desired.x, desired.y, movement.correction])
+	var change := "first"
+	if previous != null:
+		change = "changed" if previous[0] != fields else ("identical" if previous[1] == step_ms else "step-only")
+	_trace_motion[id] = [fields, step_ms]
+	Trace.end(trace, change)
 
 const FreeBindings = preload("res://systems/native_key_bindings.gd")
 const PhotoFields = preload("res://tools/alloy/photo_fields.gd")
@@ -1753,6 +1777,7 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 		return _accept("Alloy actor motion targets an inactive world")
 	var pending: Array[int] = []
 	var controlled := -1
+	if not Trace.active and not _trace_motion.is_empty(): _trace_motion.clear()
 	var step_ms: int = world.motion.last_delta_ms
 	var combat = world.combat
 	var targets: Dictionary = combat.rigs.targets if is_instance_valid(combat) and is_instance_valid(combat.rigs) else {}
@@ -1798,10 +1823,10 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 			if trace: Trace.end(trace, "failed")
 			return false
 		# Animation, drive and path facts can change without a transform update.
-		var motion_trace := Trace.begin("motion.publish", id, -1, -1, -1, "", "live_world.gd:publish_actor_motion") if trace else 0
-		var sent := _accept(publish_actor_motion(_generation, id, movement,
-				int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms))
-		if motion_trace: Trace.end(motion_trace, "submitted" if sent else "failed")
+		var appearance := int(world.desired[id].object.appearance.appearance)
+		var animation: int = combat.visual_animation(id, movement.animation)
+		var sent := _accept(publish_actor_motion(_generation, id, movement, appearance, animation, step_ms))
+		if trace and sent: _trace_motion_input(id, movement, appearance, animation, step_ms)
 		if sent: sent = _accept(instance.publish_equipment_colours(_generation))
 		if sent: sent = _sync_actor_wind(world, id, instance)
 		if trace: Trace.end(trace, "submitted" if sent else "failed")
@@ -1823,8 +1848,11 @@ func _sync_actors(world, delta: float, focus := Vector3.ZERO, mode := SecondStor
 			accepted = _accept(_admit_item(_generation, id, instance, plan, world.desired[id].get("model_pose", {})))
 		else:
 			var movement: Dictionary = world.motion.objects[id]
-			accepted = _accept(admit_actor(_generation, id, instance, plan, movement,
-					int(world.desired[id].object.appearance.appearance), combat.visual_animation(id, movement.animation), step_ms))
+			var appearance := int(world.desired[id].object.appearance.appearance)
+			var animation: int = combat.visual_animation(id, movement.animation)
+			accepted = _accept(admit_actor(_generation, id, instance, plan, movement, appearance, animation,
+					step_ms, self if trace else null))
+			if trace and not accepted: _trace_motion.erase(id)
 		if trace: Trace.end(trace, "created" if accepted else "failed")
 		if not accepted: return false
 		_actors[id] = {"owner": instance.get_instance_id(), "key": world.installed[id], "rigs": instance.rigs,
@@ -2597,6 +2625,7 @@ func retire(owner: Node = null) -> void:
 	for id in _placed: _unbind_prop(id)
 	_placed.clear()
 	_admitted_at.clear()
+	_trace_motion.clear()
 	_trace_lifetimes.clear()
 	_trace_revision = -1
 	_placement_declarations.clear()
@@ -2860,7 +2889,10 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	if session.snapshot_transition_waiting(): return
 	if not _sync_desktop_notices(session.gameplay_ui, world): return
 	DropTrace.mark(DropTrace.PARTY)
-	if not _sync_party_panel(session.gameplay_ui, world): return
+	var work_stage := Trace.begin("world.party", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	var stage_ok := _sync_party_panel(session.gameplay_ui, world)
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
 	DropTrace.mark(DropTrace.ENVIRONMENT)
 	var atmosphere = session.environment
 	if is_instance_valid(atmosphere) and not atmosphere.source.is_empty():
@@ -2890,13 +2922,22 @@ func _area_frame(session, world, settings, delta: float) -> void:
 	var environment = session.environment
 	if not is_instance_valid(environment) or environment.source.is_empty(): return
 	if area_clock_version == 18:
-		if not _accept(environment.sample_cx_lighting(world, _generation, delta)): return
+		work_stage = Trace.begin("world.lighting", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+		stage_ok = _accept(environment.sample_cx_lighting(world, _generation, delta))
+		if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+		if not stage_ok: return
 	if environment.sample.is_empty() or environment.range_state.is_empty(): return
 	# A moving actor can deliver a cue on the first scene step. Let the
 	# outstanding rule-table reads finish before binding its callbacks.
 	if _frames == 0 and is_instance_valid(world.effects) and world.effects.footstep_tables_pending(): return
-	if not _accept(environment.publish_alloy_environment(world, _generation)): return
-	if not _sync_props(world): return
+	work_stage = Trace.begin("world.environment", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _accept(environment.publish_alloy_environment(world, _generation))
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
+	work_stage = Trace.begin("world.props", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _sync_props(world)
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
 	var camera: Camera3D = session.get("camera")
 	if not is_instance_valid(camera) or not camera.is_inside_tree() or camera != _root.get_camera_3d(): return
 	# The scene step owns follow, including updates that cannot yet draw.
@@ -2934,18 +2975,35 @@ func _area_frame(session, world, settings, delta: float) -> void:
 				wind_source.parameters.deviation, wind_source.parameters.pitch)): return
 		_area_wind_signature = wind_source.area_signature.duplicate()
 	DropTrace.mark(DropTrace.ACTORS)
-	if not _sync_actors(world, delta, focus, settings.second_story_mode, session, settings.fov_degrees): return
+	work_stage = Trace.begin("world.actors", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _sync_actors(world, delta, focus, settings.second_story_mode, session, settings.fov_degrees)
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
 	DropTrace.mark(DropTrace.EFFECTS)
-	if is_instance_valid(world.effects) and not _accept(world.effects.sync_effect_models(_generation, self)): return
-	if is_instance_valid(world.targeting_feedback) and not _accept(world.targeting_feedback.publish(_generation, self)): return
+	if is_instance_valid(world.effects):
+		work_stage = Trace.begin("world.effects", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+		stage_ok = _accept(world.effects.sync_effect_models(_generation, self))
+		if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+		if not stage_ok: return
+	if is_instance_valid(world.targeting_feedback):
+		work_stage = Trace.begin("world.targeting", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+		stage_ok = _accept(world.targeting_feedback.publish(_generation, self))
+		if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+		if not stage_ok: return
 	if _free_camera.get("armed", false):
 		_free_window(FREE_POLL)
 		if not _fault.is_empty(): return
 	if not _follow_ready: return
 	if not _accept(publish_keyhole_inputs(_generation, _free_camera.get("active", false),
 			session.camera_cutscene, session.keyhole_policy)): return
-	if not _accept(_placeable_lights.publish_alloy(_generation, _placed)): return
-	if not _sync_blind_lights(world): return
+	work_stage = Trace.begin("world.lamps", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _accept(_placeable_lights.publish_alloy(_generation, _placed))
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
+	work_stage = Trace.begin("world.view_lights", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _sync_blind_lights(world)
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
 	if not _area_acknowledged and session.acknowledged == _generation:
 		# A successful publication can still be waiting for the area's lamp tables.
 		if _placeable_lights.dirty and not _placeable_lights.area_records.is_empty(): return
@@ -2953,7 +3011,10 @@ func _area_frame(session, world, settings, delta: float) -> void:
 		_area_acknowledged = true
 	if not world.ready_for_control() or _root.mode == Window.MODE_MINIMIZED: return
 	DropTrace.mark(DropTrace.HUD)
-	if not _sync_highlights(world, session.registry, camera, session.gameplay_ui): return
+	work_stage = Trace.begin("world.highlights", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _sync_highlights(world, session.registry, camera, session.gameplay_ui)
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
 	# The phase (day, dusk, night, dawn) is not the millisecond counter used
 	# by CX's wave and motion shaders. Read this frame's existing snapshot.
 	var timing: Dictionary = clock.reveal_timing()
@@ -2962,10 +3023,19 @@ func _area_frame(session, world, settings, delta: float) -> void:
 			or timing.now_ms < 0 or timing.now_ms >= timing.get("day_length", 0):
 		_accept("Missing world timer milliseconds for Alloy")
 		return
-	if not _accept(session.gameplay_ui.chat.sync(_generation)): return
-	if not _accept(session.gameplay_ui.alloy_plates.sync_frame(world, _generation, session.camera_cutscene,
-			session.gameplay_ui.playing_options_active, area_clock_version == 18)): return
-	if not _sync_target(session, world): return
+	work_stage = Trace.begin("world.chat", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _accept(session.gameplay_ui.chat.sync(_generation))
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
+	work_stage = Trace.begin("world.nameplates", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _accept(session.gameplay_ui.alloy_plates.sync_frame(world, _generation, session.camera_cutscene,
+			session.gameplay_ui.playing_options_active, area_clock_version == 18))
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
+	work_stage = Trace.begin("world.target", -1, -1, -1, -1, "", "live_world.gd:_area_frame") if Trace.active else 0
+	stage_ok = _sync_target(session, world)
+	if work_stage: Trace.end(work_stage, "complete" if stage_ok else "stopped")
+	if not stage_ok: return
 	var draw_start := Time.get_ticks_usec() if _profile else 0
 	_world_requested = true
 	var submitted_id := int(world.controlled_id)

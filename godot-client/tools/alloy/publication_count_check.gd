@@ -104,7 +104,115 @@ func _lamps() -> bool:
 	lights.receive_area([])
 	return _lamp_step("lamps-clear", 0)
 
+func _motion_ticks(name: String, seconds: float, ticks := 1) -> bool:
+	var token := _stage(name)
+	for i in ticks:
+		_world._profile_process(seconds)
+		if not _presenter._sync_actors(_world, seconds):
+			Recorder.end(token, "failed")
+			return _check(false, name + " " + _presenter._fault)
+	Recorder.end(token, "checked")
+	return not _failed
+
+func _motion_updates() -> bool:
+	if not _check(_presenter._actors.size() == 4 and _presenter._actors.has_all(
+			[WIZARD_ID, TRANSFER_ID, SATYR, FIXED_ROBE]), "Motion fixture requires --skins"): return false
+	if not _motion_ticks("motion-prime", 0.016) or not _motion_ticks("motion-steady", 0.016, 8): return false
+	# NetworkMotion carries fractional milliseconds. Exercise this before
+	# the turn and correction with all four actors stationary.
+	if not _motion_ticks("motion-fractional", 1.0 / 60.0, 30): return false
+	if not _motion_ticks("motion-resume", 0.016): return false
+	_movement(1, WIZARD_ID, {"orientation":[1,0,0]})
+	if not _motion_ticks("motion-turn", 0.016, 4): return false
+	var wizard: Dictionary = _world.motion.objects[WIZARD_ID]
+	if not _check(wizard.orientation.x > 0 and wizard.orientation.y > 0, "Expected an intermediate turn"): return false
+	_movement(2, WIZARD_ID, {"position":[6,5,0], "animation":0, "path":[]})
+	if not _motion_ticks("motion-correct", 0.016, 4): return false
+	if not _check(wizard.correction == 448 and wizard.render.x > 5 and wizard.render.x < 6, "Missing position correction"): return false
+	if not _motion_ticks("motion-quantum", 0.012) or not _motion_ticks("motion-quantum-repeat", 0.012): return false
+	var token := _stage("motion-readmit", TRANSFER_ID)
+	var ok := _cycle_actor(TRANSFER_ID)
+	Recorder.end(token, "checked" if ok else "failed")
+	return ok
+
+func _bow_step(name: String, row: Dictionary, repeats := 1) -> void:
+	var original: Dictionary = _world.desired[WIZARD_ID]
+	var token := _stage(name, WIZARD_ID)
+	_world.desired[WIZARD_ID] = row
+	for i in repeats:
+		_fx.projectiles.advance(0.016)
+		Recorder.event("fixture.bow.tick", WIZARD_ID, -1, -1, -1, name, "publication_count_check", "checked")
+	_world.desired[WIZARD_ID] = original
+	Recorder.end(token, "checked")
+
+func _bow() -> bool:
+	var shots = _fx.projectiles
+	shots.set_process(false)
+	for i in 6000:
+		if shots.ranged_tables.has_all(["baseitems", "ammunitiontypes"]): break
+		await process_frame
+	if not _check(shots.ranged_tables.size() == 2 and _world.controlled_id == WIZARD_ID
+			and _fx._model_generation < 0, "Expected an unbound projectile owner"): return false
+	var original: Dictionary = _world.desired[WIZARD_ID]
+	var bow := original.duplicate(true)
+	bow.key = "fixture-bow"
+	bow.object.appearance.equipment[1].item = {"baseItem":8, "modelType":2, "parts":[11,11,11]}
+	_bow_step("bow-early", bow)
+	var names: Array = shots.preload_models.keys()
+	if not _check(not names.is_empty(), "Missing installed bow models"): return false
+	for model in names:
+		if not _check(not _fx._resources.has(model) and _catalog.has_resource(model, 2002)
+				and not _catalog.has_resource(model, 2078), "Expected a fresh projectile MDL " + model): return false
+	if not _ok(_fx.sync_effect_models(GENERATION, _presenter)): return false
+	_bow_step("bow-first", bow)
+	if not _check(_fx._resources.has_all(names), "Pending hints were not retried"): return false
+	_bow_step("bow-steady", bow, 32)
+	_bow_step("bow-away", original)
+	if not _check(shots.preload_models.is_empty(), "Sword kept bow models"): return false
+	_bow_step("bow-return", bow)
+	if not _check(shots.preload_models.keys() == names, "Changed projectile hints"): return false
+	# Replacing a ranged table must revisit the hints even for the same gear.
+	shots.accept_table("ammunitiontypes", shots.ranged_tables.ammunitiontypes.duplicate(true))
+	_bow_step("bow-reload", bow)
+	if not _check(shots.preload_models.keys() == names, "Reloaded projectile hints"): return false
+	_bow_step("bow-end", original)
+	return true
+
+# The second wizard has a different outfit on the same body model. Sample
+# the equipment handoff on a live walking owner after each scene step.
+func _walk_handoff() -> bool:
+	var actor = _world.instances[TRANSFER_ID]
+	var accepted := []
+	_world.observe_movement([{"id":TRANSFER_ID, "clientKnownLifetime":TRANSFER_ID, "revision":1, "created":false,
+		"rawMotionMirror":true, "changes":{"position":[15,5,0], "animation":2, "orientation":[0,1,0], "path":[[15,5,0],[15,9,0]]},
+		"initial":{"position":[15,5,0], "animation":2, "walkRate":2000, "runRate":4000}}], accepted)
+	if not _check(accepted.size() == 1, "Walking handoff movement"): return false
+	var last := 0.0
+	for tick in 4:
+		_world._profile_process(0.016)
+		if not _check(_presenter._sync_actors(_world, 0.016), _presenter._fault): return false
+		var token := _stage("swap-" + str(tick), TRANSFER_ID)
+		var sample: Dictionary = _world._equipment_gait(TRANSFER_ID, actor, _world.instances[WIZARD_ID],
+				{"equipment_from":actor.get_instance_id()})
+		Recorder.end(token, "checked")
+		if not _check(not sample.is_empty() and sample.clip == "walk" and sample.time > last and sample.time < sample.length,
+				"Stale walking handoff " + str([tick, sample.get("clip"), sample.get("time"), sample.get("length")])): return false
+		last = sample.time
+	return true
+
 func _retained_scenery() -> bool:
-	if not _shields() or not _beam() or not _lamps(): return false
+	# Match the two installed tiles in pose_pixels_check for any footfall
+	# delivered during the longer motion sequence.
+	var tiles := []
+	for index in 2:
+		tiles.append({"model":"ttr01_p03_01", "orientation":0, "position":Vector3(5+10*index,0,-5)})
+	_world._terrain_definition_ready({"width":2, "height":1, "models":{"ttr01_p03_01":[0,1]}, "tiles":tiles})
+	for i in 6000:
+		if _world.surface.done and not _fx.footstep_tables_pending(): break
+		await process_frame
+	if not _check(_world.surface.ready() and not _fx.footstep_tables_pending(), "Motion surfaces"): return false
+	if not await _bow(): return false
+	if not _shields() or not _beam() or not _lamps() or not _motion_updates(): return false
+	if not _walk_handoff(): return false
 	print("Publication counts verified")
 	return true

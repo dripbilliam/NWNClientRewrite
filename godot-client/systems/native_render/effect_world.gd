@@ -1223,7 +1223,10 @@ func ensure_models(resources: Dictionary) -> bool:
 	if resources.is_empty(): return true
 	if _model_generation < 0 or world.generation != _model_generation: return false
 	for resource: String in resources:
-		if _resources.has(resource): continue
+		if _resources.has(resource):
+			if Trace.active: Trace.event("effect.hint", -1, -1, -1, -1, resource, "effect_world.gd:ensure_models", "known")
+			continue
+		if Trace.active: Trace.event("effect.hint", -1, -1, -1, -1, resource, "effect_world.gd:ensure_models", "new")
 		_resources[resource] = true
 		# Preload hints use CX's own cache. The factory resolves the authored
 		# .lod, optional resources and references on actual admission.

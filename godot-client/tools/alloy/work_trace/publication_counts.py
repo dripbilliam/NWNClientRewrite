@@ -59,6 +59,96 @@ def predictions(baseline):
     return effects, lights
 
 
+def bow_predictions():
+    # Installed base item 8. The first offer happens before the scene binds.
+    arrows = ("wamar_001", "wamar_fxacid", "wamar_fxfrost", "wamar_fxelect", "wamar_fxfire", "wamar_fxsonic")
+    result = {}
+    for step in ("early", "first", "steady", "away", "return", "reload", "end"):
+        counts = Counter()
+        counts["fixture.bow.tick", "751", "checked"] = 32 if step == "steady" else 1
+        if step == "early":
+            counts["projectile.prefetch", "751", "pending"] = 1
+        if step in ("first", "return", "reload"):
+            counts["projectile.prefetch", "751", "ready"] = 1
+            counts.update(("effect.hint", name, "new" if step == "first" else "known") for name in arrows)
+        if step == "first":
+            counts["bridge.effect_prefetch", "751", "returned"] = len(arrows)
+            counts.update(("resource.model.prefetch", name, "") for name in arrows)
+        result["bow-" + step] = counts
+    return result
+
+
+def motion_predictions():
+    # Actor 751 turns, then corrects its position. 757 is readmitted under
+    # the same gameplay ID. The two other actors remain stationary.
+    result = {}
+    for phase, steps in (("prime", 1), ("steady", 8), ("fractional", 30), ("resume", 1),
+                         ("turn", 4), ("correct", 4), ("quantum", 1), ("quantum-repeat", 1), ("readmit", 1)):
+        counts = Counter({("bridge.advance_world_scene", "", "returned"): steps})
+        for actor in ("751", "752", "753", "757"):
+            counts["bridge.actor_motion", actor, "returned"] = steps
+            counts["motion.publish", actor, "submitted"] = steps
+            changed = first = pose = 0
+            # Starting from 16 ms, the fractional pattern is 16,17,17.
+            step_only = 19 if phase == "fractional" else int(phase in ("prime", "resume", "quantum"))
+            if actor == "751" and phase in ("turn", "correct", "quantum", "quantum-repeat"):
+                changed = 1 if phase == "turn" else steps
+                pose, step_only = steps, 0
+            if actor == "757" and phase == "readmit":
+                first = pose = 1
+            counts["bridge.actor_pose", actor, "returned"] = pose
+            counts["motion.input", actor, "first"] = first
+            counts["motion.input", actor, "changed"] = changed
+            counts["motion.input", actor, "step-only"] = step_only
+            counts["motion.input", actor, "identical"] = steps - first - changed - step_only
+            if phase in ("steady", "fractional"):
+                # Each wizard has a separate robe playback owner.
+                pieces = {"751": (0, 11), "757": (0, 10)}.get(actor, (0,))
+                for op in ("bridge.request_animation", "bridge.animation_times", "bridge.callback.animation"):
+                    counts[op, actor, "accepted" if op.endswith(".animation") else "returned"] = steps * len(pieces)
+                for piece in pieces:
+                    key = f"{actor}/{piece}"
+                    counts["animation.arrival", key + ":startpause1", "follower" if piece else "primary"] = steps
+                    site = "_auxiliary_clip" if piece else "_model_clip_length"
+                    counts["animation.times", key + ":pause1", site] = steps
+        result["motion-" + phase] = +counts
+    for tick in range(4):
+        result[f"swap-{tick}"] = Counter({("bridge.animation_times", "757", "returned"): 1,
+                                         ("animation.times", "757/0:walk", "playback_state"): 1})
+    return result
+
+
+def extra_counts(db, name, label):
+    if name.startswith("bow-"):
+        ops = ("fixture.bow.tick", "projectile.prefetch", "effect.hint", "resource.model.prefetch", "bridge.effect_prefetch")
+    elif name.startswith("motion-"):
+        ops = ("motion.input", "motion.publish", "bridge.actor_motion", "bridge.actor_pose",
+               "bridge.actor_wind", "bridge.advance_world_scene")
+        if name in ("motion-steady", "motion-fractional"):
+            ops += ("animation.arrival", "animation.times", "bridge.animation_times",
+                    "bridge.request_animation", "bridge.callback.animation")
+    elif name.startswith("swap-"):
+        ops = ("animation.times", "bridge.animation_times")
+    else:
+        return Counter()
+    counts = Counter()
+    for op, entity, resource, site, result, count in db.execute("""
+            SELECT op,entity,resource,site,result,count FROM events WHERE entity=? OR source=?""", (label, label)):
+        if op not in ops:
+            continue
+        key = str(entity)
+        if op in ("effect.hint", "resource.model.prefetch"):
+            key = resource
+        elif op == "bridge.advance_world_scene":
+            key = ""
+        elif op in ("animation.times", "animation.arrival"):
+            key += "/" + resource
+            if op == "animation.times" and result == "read":
+                result = site.rsplit(":", 1)[-1]
+        counts[op, key, result] += count
+    return counts
+
+
 def verify(path, expected):
     with capture(path) as (db, info):
         require(info["header"]["mode"] == "counters" and info["closed"] and not info["truncated"]
@@ -69,7 +159,7 @@ def verify(path, expected):
             require((outcome, n) == ("checked", 1), f"{name}: update failed or repeated")
             # A call with its own subject inherits the marker as source.
             # A call without one inherits the marker as subject.
-            observed = Counter()
+            observed = extra_counts(db, name, label)
             for op, entity, resource, result, count in db.execute("""
                 SELECT op,entity,resource,result,count FROM events WHERE (entity=? OR source=?)
                 AND op IN ('effect.pose','effect.anchor_scan','bridge.effect_pose','bridge.effect_reference','lamp.definition',
@@ -80,9 +170,9 @@ def verify(path, expected):
             wanted = expected[name]
             require(observed == wanted, f"{name}: missing {wanted - observed}, extra {observed - wanted}")
             totals = Counter()
-            for (op, _, _), count in observed.items():
-                if op not in ("effect.pose", "fixture.light.sync"):
-                    totals[op] += count
+            for (op, _, result), count in observed.items():
+                if op not in ("effect.pose", "fixture.light.sync", "motion.publish"):
+                    totals[op + "." + result if op == "motion.input" else op] += count
             print(f"| {name} | " + (", ".join(f"{k} {v}" for k, v in sorted(totals.items())) or "0") + " |")
 
 
@@ -91,10 +181,13 @@ def main():
     parser.add_argument("effects", type=Path)
     parser.add_argument("lights", type=Path)
     parser.add_argument("--baseline", action="store_true", help="check 136ac38a with lamp and rig counters")
+    parser.add_argument("--original", action="store_true", help="check 88596083 before the motion and bow fixtures")
     args = parser.parse_args()
     print("| Controlled update | Verified calls |\n| --- | --- |")
     try:
         effects, lights = predictions(args.baseline)
+        if not args.baseline and not args.original:
+            effects = {**bow_predictions(), **effects, **motion_predictions()}
         verify(args.effects, effects)
         verify(args.lights, lights)
     except (OSError, ValueError) as exc:

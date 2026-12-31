@@ -77,6 +77,89 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(2, data["roots"][0]["maxDepth"])
         self.assertEqual(8, self.read(rows, op="actor.visit")["operations"][0]["selfMs"])
 
+    def test_operation_costs_by_current_frame_owner(self):
+        rows = records("costs",
+            frame(1, event(1, ticks=4), ms=14),
+            frame(2, event(2, start=120, ticks=17, allocated=600),
+                  event(3, start=121, ticks=5, allocated=200, parent=2, op="pose"),
+                  event(4, start=125, ticks=10, thread=8, parent=2, allocated=450), ms=18),
+            frame(3, event(5, start=140, ticks=9, thread=3, op="pose"),
+                  event(6, start=141, ticks=3, thread=8, op="pose"), thread=8, ms=21),
+            frame(4, ms=16))
+        data = self.read(rows)
+        costs = data["frameCosts"]
+        self.assertEqual((2,2,0), (costs["slowFrames"],costs["fastFrames"],costs["ambiguousThreadFrames"]))
+        owner, pose = costs["owner"]
+        self.assertEqual("actor.visit", owner["op"])
+        self.assertEqual((6,2,4), (owner["slowSelfMs"],owner["fastSelfMs"],owner["excessSelfMs"]))
+        self.assertEqual((12,500), (owner["peakSelfMs"], owner["peakSelfAllocated"]))
+        self.assertEqual((2,0.5,1), (owner["activeFrames"],owner["meanUnits"],owner["p95Units"]))
+        self.assertEqual((2,2), (pose["activeFrames"],pose["timePeak"]["frame"]))
+        self.assertEqual(10, first(costs["other"], "actor.visit")["peakSelfMs"])
+        self.assertEqual(9, first(costs["other"], "pose")["peakSelfMs"])
+        self.assertEqual(17, data["frames"][1]["ownerWork"]["measuredSelfMs"])
+        self.assertEqual(10, data["frames"][1]["otherWork"]["measuredSelfMs"])
+        self.assertEqual(0, data["frames"][3]["ownerWork"]["units"])
+        self.assertEqual(12, self.read(rows, op="actor.visit")["frameCosts"]["owner"][0]["peakSelfMs"])
+        self.assertIn("excessSelfMs", report.markdown(data))
+
+    def test_peak_actor_and_source_with_sparse_nearest_ranks(self):
+        rows = records("sparse",
+            frame(1, event(1,start=100,ticks=2,count=3,entity=7,life=5,source=8),
+                  event(2,start=102,ticks=4,count=3,entity=7,life=5,source=3,sourceLife=12),
+                  event(3,start=106,ticks=5,count=5,entity=7,life=6)),
+            frame(2, event(4,start=120,ticks=2,count=13,entity=18,life=9,source=7,sourceLife=6)),
+            *(frame(i, ms=10) for i in range(3,21)))
+        row = self.read(rows)["frameCosts"]["owner"][0]
+        self.assertEqual((11,13,2,11),(row["p95Units"],row["peakUnits"],row["p95SelfMs"],row["peakSelfMs"]))
+        self.assertEqual((2,18,7,6), tuple(row["unitPeak"][k] for k in ("frame","entity","source","sourceLife")))
+        self.assertEqual((1,5,7,5,3,12,6,4),
+            tuple(row["timePeak"][k] for k in ("frame","generation","entity","life","source","sourceLife",
+                                                "entityShare","sourceShare")))
+        filtered = self.read(rows, entity=7,life=6)["frameCosts"]["owner"][0]
+        self.assertEqual((0,0,0.25),(filtered["p95Units"],filtered["p95SelfMs"],filtered["meanUnits"]))
+
+    def test_frame_cost_boundaries_and_unavailable_metrics(self):
+        rows = records("mixed",
+            frame(1, event(1,count=999),reason="warmup"),
+            frame(2, event(2,start=120,ticks=2,allocated=-1), ms=8),
+            frame(3, event(3,start=140,count=777),lost=1),
+            frame(4, event(4,start=160,count=888),ms=0),
+            frame(5, event(5,start=180),reason="partial"))
+        costs = self.read(rows, include_boundaries=True)["frameCosts"]
+        self.assertEqual((1,4), (costs["cleanFrames"],costs["excludedFrames"]))
+        row = costs["owner"][0]
+        self.assertEqual(1, row["peakUnits"])
+        self.assertIsNone(row["excessSelfMs"])
+        self.assertIsNone(row["peakSelfAllocated"])
+        self.assertEqual([], self.read(rows, frame=3)["frameCosts"]["owner"])
+        partial = self.read(records("partial",frame(1,reason="partial")),include_boundaries=True)
+        self.assertIn("No complete", report.markdown(partial))
+
+    def test_coalesced_units_do_not_prove_repeated_calls(self):
+        rows = records("coalesced", frame(1, event(1,start=0,ticks=0,count=7,allocated=-1),
+                                               event(2,start=0,ticks=0,count=7,allocated=-1,thread=4)),
+                       frame(2,ms=14), mode="counters")
+        data = self.read(rows)
+        self.assertEqual([], data["candidates"]["repeated"])
+        for role in ("owner", "other"):
+            row = data["frameCosts"][role][0]
+            self.assertEqual(7, row["excessUnits"])
+            for field in ("peakSelfMs","p95SelfMs","excessSelfMs","timePeak"):
+                self.assertIsNone(row[field])
+        self.assertIn("Duplicate detection is unavailable",report.markdown(data))
+
+    def test_ambiguous_owner_spans_do_not_charge_time_twice(self):
+        rows = records("overlap", frame(1,event(1),event(2,op="overlap",start=105,ticks=3),
+                                        event(3,op="outside",thread=5,start=109,ticks=13)))
+        data = self.read(rows)
+        self.assertEqual(2, data["frameCosts"]["ambiguousThreadFrames"])
+        self.assertIsNone(data["frameCosts"]["other"][0]["peakSelfMs"])
+        self.assertIn("Overlapping",report.markdown(data))
+        subset = self.read(rows,op="overlap")["frameCosts"]["owner"][0]
+        self.assertIsNone(subset["peakSelfMs"])
+        self.assertEqual(1,subset["peakUnits"])
+
     def test_causal_chain_survives_filter_across_frames(self):
         rows = records("worker", frame(1, event(1, entity=9, result="queued"),
                                        event(2, result="submitted")),

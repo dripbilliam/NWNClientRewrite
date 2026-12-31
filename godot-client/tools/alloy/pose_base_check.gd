@@ -12,6 +12,10 @@ class Probe extends "res://systems/model_rigs.gd":
 	var on_query: Callable
 	var on_eligible: Callable
 
+	# Existing clock providers can override the two-argument method.
+	func playback_state(id: int, model_index: int) -> Dictionary:
+		return super.playback_state(id, model_index)
+
 	func has_current_playback(id: int, animation: int, speed: float, loop: bool, side: int, zero_base: bool = false) -> bool:
 		trace.append(["eligible", animation, speed, loop, side, zero_base])
 		if on_eligible.is_valid():
@@ -20,7 +24,7 @@ class Probe extends "res://systems/model_rigs.gd":
 			change.call()
 		return super.has_current_playback(id, animation, speed, loop, side, zero_base)
 
-	func _alloy_animation(index: int, name: String) -> Vector2:
+	func _alloy_animation(index: int, name: String, _site: String = "model_rigs.gd:_alloy_animation") -> Vector2:
 		trace.append(["times", index, name])
 		if on_query.is_valid():
 			var change := on_query
@@ -68,6 +72,17 @@ func _initialize() -> void:
 	rig._alloy_object = ID
 	rig._bound_parts = Rigs.PlaybackParts.new(entry.models)
 	proxy.attach(ID, rig)
+	var clock := rig.playback_state(ID, 0)
+	_check(clock == {"clip":"pause1", "time":0.25, "serial":0}, "ordinary clock shape")
+	_check(rig.sample_playback(ID, 0, true).get("primary_length") == 1.25, "bound primary length")
+	body.event_source = false
+	_check(not rig.sample_playback(ID, 0, true).has("primary_length"), "different clock owner")
+	body.event_source = true
+	rig._binding_initial_runs = true
+	_check(not rig.sample_playback(ID, 0, true).has("primary_length"), "initial binding")
+	rig._binding_initial_runs = false
+	_check(rig.trace.size() == 4, "one fresh query per clock sample")
+	rig.trace.clear()
 	# Every query observes the live side map and current replacements.
 	# Keep the string conversion for non-string values in a clip map.
 	_check(rig.clip_name(ID, 2) == "walk", "default side fallback")

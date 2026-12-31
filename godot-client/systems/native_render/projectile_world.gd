@@ -1,5 +1,6 @@
 extends Node
 const DropTrace = preload("res://tools/alloy/frame_drop.gd")
+const Trace = preload("res://tools/alloy/work_trace.gd")
 # Native private projectile ownership. Server packets decide spell, target,
 # result and travel time; this owner never computes damage or sends outcomes.
 const State=preload("res://systems/native_data/projectile_state.gd")
@@ -28,6 +29,7 @@ var tracking: Dictionary={}
 var impact_actor_id:=State.INVALID
 var preload_signature:=""
 var preload_models: Dictionary={}
+var _preload_generation := -1
 var closed:=false
 var stats:={"received":0,"spawned":0,"impacts":0,"retired":0,"stale":0,"failed":0,"overflow":0,"scene_queries":0,"scene_hits":0,"scene_query_us_total":0,"scene_query_us_max":0}
 func configure(owner) -> void:
@@ -66,7 +68,11 @@ func accept_table(name: String,data: Dictionary) -> void:
 	if name=="spells":
 		table=data
 		spell_table_revision+=1
-	else: ranged_tables[name]=data
+	else:
+		ranged_tables[name] = data
+		preload_signature = ""
+		_preload_generation = -1
+		preload_models.clear()
 func scene_trace(a: Array,b: Array) -> Dictionary:
 	var began:=Time.get_ticks_usec(); var result:=SceneQuery.trace(manager.world,a,b); var elapsed:=Time.get_ticks_usec()-began
 	stats.scene_queries+=1; stats.scene_hits+=int(result.hit); stats.scene_query_us_total+=elapsed; stats.scene_query_us_max=maxi(int(stats.scene_query_us_max),elapsed)
@@ -75,6 +81,7 @@ func prefetch_equipment() -> void:
 	if ranged_tables.size()!=2 or not manager.world.desired.has(int(manager.world.controlled_id)): return
 	var desired: Dictionary=manager.world.desired[int(manager.world.controlled_id)]; var signature:=str(desired.key)
 	if signature!=preload_signature:
+		_preload_generation = -1
 		preload_signature=signature; preload_models.clear(); var bow:=-1
 		for entry in desired.object.get("appearance",{}).get("equipment",[]):
 			if int(entry.slot)==16: bow=int(entry.get("item",{}).get("baseItem",-1)); break
@@ -93,7 +100,15 @@ func prefetch_equipment() -> void:
 				if not data.is_empty() and int(data.ammunition) in [1,2,3,4,5,6] and preload_models.size()<64: preload_models[data.model]=true
 	# Only the controlled equipment signature is observed. Never scan scenery or
 	# other creatures every frame, and never publish GPU instances while warming.
-	if not preload_models.is_empty(): manager.ensure_models(preload_models)
+	# The effect manager remembers accepted hints throughout its area. Only
+	# a pending offer needs a retry. Actual shots still acquire their models.
+	if not preload_models.is_empty() and _preload_generation != manager.world.generation:
+		var trace := Trace.begin("projectile.prefetch", manager.world.controlled_id,
+				int(desired.object.get("nativeLifetime", -1)), -1, -1, "", "projectile_world.gd:prefetch_equipment") if Trace.active else 0
+		var generation: int = manager.world.generation
+		var ready: bool = manager.ensure_models(preload_models)
+		if ready and preload_signature == signature: _preload_generation = generation
+		if trace: Trace.end(trace, "ready" if ready else "pending")
 func ranged_object(id: int) -> Variant:
 	if not receiving.is_empty() and id==int(receiving.event.message.header.sourceId) and int(receiving.event.get("sourceLifetime",0))==0: return null
 	return object_view(id)

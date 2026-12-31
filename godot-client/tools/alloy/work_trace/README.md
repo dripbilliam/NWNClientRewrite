@@ -50,6 +50,14 @@ py -3 -m unittest -v
 
 Use an event ID from a candidate row with `--event` to show its ancestors and the entire causal root. Other filters are exact and combine with that root. `--op` selects a single operation. Chrome trace JSON opens in Perfetto and contains flows across threads and frames. Counters have no timestamps, so they appear as instant markers at frame start. The per-frame CSV includes all observed groups. Markdown shows ranked rows. JSON retains all frames, operations and target identities and caps detailed rankings at `--top` (default 25).
 
+### Frame costs
+
+`frameCosts` in the JSON report separates the frame owner's work from other threads. Each operation includes mean, p95 and peak units, self time and managed self allocations across clean frames. Quiet frames count as zero. The peak for units can belong to a different frame, entity or immediate source than the time peak. The report ranks operations by the difference in average self time between frames of at least 18 ms and shorter frames. Check both group sizes before interpreting a difference.
+
+The breakdown excludes partial, warmup, invalid and loss-marked frames even when boundary rows are requested. Ambiguous overlaps or work crossing frame boundaries withhold costs for the affected thread and frame. An operation with missing cost samples retains its counts and leaves that cost distribution blank. Counters alone cannot explain elapsed time. Timed spans include waits. Adding up work from concurrent threads overstates elapsed frame time.
+
+The `world.*` spans cover party updates, lighting, environment, props, actors, effects, targeting, lamps, view lights, highlights, chat, nameplates and the current target. A stopped stage records its exit. Use the existing frame, render and GPU observations for presentation. The new spans end before drawing.
+
 ## Reading the evidence
 
 - Frame metrics cover the selected frame numbers and generations. Entity and resource filters narrow work only. Warmup and partial frames are excluded unless `--include-boundaries` is set. Losses, discontinuities, trigger records and missing links describe the whole file. End losses are cumulative.
@@ -113,7 +121,11 @@ node godot-client/tools/alloy/weather_inputs.mjs --install $gameRoot --dense .ca
 pwsh -File godot-client/tools/alloy/work_trace/check-ice.ps1 -BuildRoot $buildRoot -Install $gameRoot -WindowAreas $areas
 ```
 
-[Publication counts](publication_counts.py) checks each update against the following inputs before reporting totals. It fails on missing or repeated updates, an incomplete trace, extra work or missing work. To compare two saved counter files, run `py -3.12 publication_counts.py effects.jsonl lights.jsonl`. Use `--baseline` only for `136ac38a` with the same fixtures and the trace markers for lamp plans, lamp definitions and rig searches.
+[Publication counts](publication_counts.py) checks each update against the following inputs before reporting totals. It fails on missing or repeated updates, an incomplete trace, extra work or missing work. To compare two saved counter files, run `py -3.12 publication_counts.py effects.jsonl lights.jsonl`. Use `--baseline` only for `136ac38a` with the same fixtures and the trace markers for lamp plans, lamp definitions and rig searches. Use `--original` for the 23 updates at `88596083`. Current captures must include all 43 updates.
+
+- A bow with six installed arrow models is offered before binding, then retried on binding. The first successful offer must send six prefetches. All 32 unchanged advances must run without revisiting the hints. Re-equipping the bow and replacing the ammunition table each revisit the six accepted hints without another native prefetch.
+- Four actors advance through 51 syncs, including stationary updates at fixed and fractional intervals, a turn, a correction, a changed step and a fresh native admission. Each `motion.input` compares the exact scalar inputs with the previous accepted submission for that admission. The trace keeps the change category only. It never skips the native call. The diagnostic comparison has its own span.
+- On each of 38 stationary ticks the four bodies and two robes each have a clip read, a request and a callback. The checks name the actor, model slot, clip, query site and callback role. The four separate `swap-*` samples read a walking actor's time and length after each advance. The installed `equipment_pixels_check.gd` exercises actual replacements.
 
 - [Effect and lamp fixture](../publication_count_check.gd) gives each wizard four independent shields on one hand. Each pass should search two rig nodes, check eight poses and submit only the changed poses. Recreating the chest affects neither hand. Recreating one wizard affects four shields. A scale change affects just its own shield. A beam needs one new reference when only its far endpoint returns, and a pose and reference when its caster returns.
 - All 48 lamps share appearance 267. One definition lookup serves all placements until either table changes. Switching lamp 10000 off and on must withdraw and add just that lamp. The initial 48 plans and two later enabled switch inputs account for 50 plan evaluations. All 48 IDs must be removed at teardown.
