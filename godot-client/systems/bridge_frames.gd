@@ -29,25 +29,33 @@ func feed(bytes: PackedByteArray, allow_pair: bool = true) -> Array:
 	last_frame_sizes.clear()
 	if not failure.is_empty():
 		return []
-	pending.append_array(bytes)
+	# Borrow this read only for the synchronous scan. A previous fragment
+	# already belongs to the decoder and needs the incoming bytes appended.
+	var batch := bytes
+	if WorkLog.active:
+		WorkLog.event("bridge.input", -1, -1, -1, -1, "", "bridge_frames.feed",
+				"borrowed" if pending.is_empty() else "appended", bytes.size())
+	if not pending.is_empty():
+		pending.append_array(bytes)
+		batch = pending
 	var frames: Array = []
 	# Consume a batch by offset. Repeatedly slicing the unread suffix copied it
 	# once per message during raw-world bursts, although parsing never mutates it.
 	var cursor:=0
 	var decoded_end := -1
 	var decoded_next: Variant
-	while cursor<pending.size():
-		if pending[cursor] == 0x89:
-			if pending.size()-cursor < 8:
+	while cursor<batch.size():
+		if batch[cursor] == 0x89:
+			if batch.size()-cursor < 8:
 				break
-			if pending[cursor+1] != 0x50 or pending[cursor+2] != 0x41 or pending[cursor+3] != 0x52:
+			if batch[cursor+1] != 0x50 or batch[cursor+2] != 0x41 or batch[cursor+3] != 0x52:
 				return reject("Invalid binary bridge magic")
-			var length := int(pending.decode_u32(cursor+4))
+			var length := int(batch.decode_u32(cursor+4))
 			if length < 4 or length > MAX_BINARY:
 				return reject("Oversized binary bridge frame")
-			if pending.size()-cursor < 8 + length:
+			if batch.size()-cursor < 8 + length:
 				break
-			var payload := pending.slice(cursor+8, cursor+8+length)
+			var payload := batch.slice(cursor+8, cursor+8+length)
 			cursor+=8+length
 			var size := int(payload.decode_u32(0))
 			if size < 2 or size > 65536 or size + 4 > payload.size():
@@ -79,9 +87,9 @@ func feed(bytes: PackedByteArray, allow_pair: bool = true) -> Array:
 			frames.append(metadata)
 			last_frame_sizes.append(8+length)
 		else:
-			var end := decoded_end if decoded_end >= 0 else pending.find(10,cursor)
+			var end := decoded_end if decoded_end >= 0 else batch.find(10,cursor)
 			if end < 0:
-				if pending.size()-cursor > MAX_JSON:
+				if batch.size()-cursor > MAX_JSON:
 					return reject("Oversized partial JSON bridge frame")
 				break
 			if end-cursor > MAX_JSON:
@@ -95,19 +103,19 @@ func feed(bytes: PackedByteArray, allow_pair: bool = true) -> Array:
 				# Raw world headers and object chunks usually arrive in the same
 				# read. Overlap their parses without queuing another frame.
 				var next := end + 1
-				if allow_pair and end-cursor >= PARALLEL_BYTES and pending.size()-next > PARALLEL_BYTES \
-						and pending[next] != 0x89 and OS.get_thread_caller_id() == OS.get_main_thread_id():
-					var limit := pending.find(10, next)
+				if allow_pair and end-cursor >= PARALLEL_BYTES and batch.size()-next > PARALLEL_BYTES \
+						and batch[next] != 0x89 and OS.get_thread_caller_id() == OS.get_main_thread_id():
+					var limit := batch.find(10, next)
 					if limit-next >= PARALLEL_BYTES and limit-next <= MAX_JSON:
 						decoded_end = limit
 				if decoded_end >= 0:
 					allow_pair = false
 					var first := JsonLine.new()
-					first.bytes = pending.slice(cursor, end)
+					first.bytes = batch.slice(cursor, end)
 					var launch := WorkLog.begin("job.json.submit", -1, -1, -1, -1, "", "bridge_frames.feed") if WorkLog.active else 0
 					var task := WorkerThreadPool.add_task(first.decode, true, "World header JSON")
 					if launch: WorkLog.end(launch, "queued" if task >= 0 else "fallback", first.bytes.size())
-					decoded_next = JSON.parse_string(pending.slice(next, decoded_end).get_string_from_utf8())
+					decoded_next = JSON.parse_string(batch.slice(next, decoded_end).get_string_from_utf8())
 					var join := WorkLog.begin("job.json.join", -1, -1, -1, -1, "", "bridge_frames.feed", launch) if launch else 0
 					var ok := true
 					if task < 0:
@@ -119,7 +127,7 @@ func feed(bytes: PackedByteArray, allow_pair: bool = true) -> Array:
 						return reject("Could not decode parallel bridge frame")
 					value = first.value
 				else:
-					value = JSON.parse_string(pending.slice(cursor, end).get_string_from_utf8())
+					value = JSON.parse_string(batch.slice(cursor, end).get_string_from_utf8())
 			if not value is Dictionary:
 				return reject("Invalid JSON bridge frame")
 			if value.get("kind") == "particle-stream":
@@ -127,9 +135,14 @@ func feed(bytes: PackedByteArray, allow_pair: bool = true) -> Array:
 			frames.append(value)
 			last_frame_sizes.append(end-cursor+1)
 			cursor=end+1
-	# Fully consumed batches need no suffix allocation. Incomplete trailing JSON
-	# or binary data is retained exactly once for the next feed call.
-	if cursor>0:pending=pending.slice(cursor) if cursor<pending.size() else PackedByteArray()
+	# The caller can reuse its buffer immediately, even when the first
+	# frame was incomplete. Keep an already owned partial in place.
+	if cursor < batch.size():
+		if cursor > 0 or pending.is_empty():
+			pending = batch.slice(cursor)
+			if WorkLog.active: WorkLog.event("bridge.input", -1, -1, -1, -1, "", "bridge_frames.feed", "retained", pending.size())
+	elif not pending.is_empty():
+		pending = PackedByteArray()
 	return frames
 
 func _integer(value: Variant) -> bool:

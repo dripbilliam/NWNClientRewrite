@@ -55,9 +55,14 @@ class RawWorldDeltas{
      if(!projection?.suppressed){
       const replacement=projection?.row;
       upserts.push(replacement??object);
-      // A motion receipt can annotate the outgoing row. Keep the original
-      // comparison bytes for ACK and let the framer encode the new row.
-      frameJson?.push(replacement==null?encoded:null);
+      // Keep the ACK base unmarked. Only the owned wire copy gets the
+      // receipt, before byte limits and paired chunk boundaries are set.
+      if(frameJson){
+       if(replacement==null)frameJson.push(encoded);
+       else if(projection.appendRevision===true&&Number.isSafeInteger(replacement.rawMotionRevision))
+        frameJson.push(encoded.slice(0,-1)+',"rawMotionRevision":'+replacement.rawMotionRevision+'}');
+       else frameJson.push(null);
+      }
      }
     }
    }else{

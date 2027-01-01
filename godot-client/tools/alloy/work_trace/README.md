@@ -142,7 +142,7 @@ Run `py -3.12 ice_lookup.py first.jsonl second.jsonl` in this folder to compare 
 
 ## Effect and lighting counts
 
-To include the three additional headless trials, supply installed DensePerf area headers. From the repository root run the following with the same game and build as above.
+To include the five additional headless trials, supply installed DensePerf area headers. Use the same game and build as above. Add `-NativeMotion` to the last command when the isolated project has the native movement kernel loaded. This switch checks which path ran. It does not select a different runtime.
 
 ```powershell
 $areas = Join-Path $buildRoot '.cache/host-session/work-areas.json'
@@ -150,11 +150,17 @@ node godot-client/tools/alloy/weather_inputs.mjs --install $gameRoot --dense .ca
 pwsh -File godot-client/tools/alloy/work_trace/check-ice.ps1 -BuildRoot $buildRoot -Install $gameRoot -WindowAreas $areas
 ```
 
-[Publication counts](publication_counts.py) checks each update against the following inputs before reporting totals. It fails on missing or repeated updates, an incomplete trace, extra work or missing work. For the current 94 stages, run `py -3.12 publication_counts.py effects.jsonl lights.jsonl crowd.jsonl` with the three captures in that order. The crowd has a separate capture to stay below the per-frame row limit. Use `--crowd-control` for the same inputs with the instrumented pre-change scripts.
+[Publication counts](publication_counts.py) rejects missing or repeated updates, incomplete captures and unexpected work per owner. Run `py -3.12 publication_counts.py effects.jsonl lights.jsonl crowd.jsonl positions.jsonl` for the 110 stages, adding `--native-motion` for a kernel capture. The four files cover 72 effect and movement stages, 5 lighting stages, 29 crowded owner stages and 4 voice stages. Splitting them keeps each trial below the counter limit. The idle trial performs its own assertions directly against the installed native runs.
+
+For historical controls omit the positions file. Use `--alpha-control` for the 106 stages with all three opacity classes before the live class fix. Use `--before-live-alpha` for the 94 stages after idle retention, `--before-idle` for the preceding 94 stages, or `--crowd-control` for the instrumented crowd baseline.
 
 Older versions use just the first two files. Use `--baseline` only for `136ac38a` with the same fixtures and the trace markers for lamp plans, lamp definitions and rig searches. Use `--original` for the 23 updates at `88596083`. Use `--before-expansion` for the 43 updates at `359b5f12`. Use `--before-walk` for the 52-stage control before clip and visibility changes or `--prior` for `f314d057`. Use `--before-delta` for the 61-stage instrumented control before the receiver changes. Use `--before-poses` for the 61 stages at `6fbf3018` and `--before-actors` for the 71-stage instrumented control. Use `--before-effects` for the 71 stages at `0a3ab797` and `--effect-control` for the instrumented shield and program control. Use `--before-crowd` for the 77 stages at `a381981d`.
 
 ### Crowd, rig and owner controls
+
+- [Idle playback](../idle_playback_check.gd) expects 50 initial requests and four per subsequent update for the two wearers and their robes. Eight steps yield 78 requests and 384 primary run observations. Reasserting the original request at a fixed native phase must leave all 44 sampled hand poses and run arrays unchanged. Separate checks cover a same-name write, listener and custom playback writer. Start times may differ across admissions. Compare within one session.
+- [Voice positions](../effect_position_check.gd) verify 128 independent clocks and write destinations, with 16 or 32 moving actors. The ordered list determines which clocks share a pivot. Check 256 preparations per 1,024 writes in grouped order and 1,024 preparations when interleaved. A custom writer can move the actor at each call. Both `effect.position_prepare` and `effect.position_write` retain the actor and causal source and name the voice as a resource.
+- [Opacity owners](../alpha_owner_count_check.gd) repeat all six cases on the base world, the gameplay world with pending appearances and a derived test class. Only the exact built-in owners may reuse a checked constant write. All three must perform 39 writes each.
 
 - `animation.rig_read` counts the actor dictionary probes in playback, clip length and primary length, including the old repeated lookup inside name resolution. A single call needs one current rig. The checker derives each actor's calls from the existing stationary, turning, walking, correction, side change and callback steps. Replacements, gait selection and animation requests are still resolved for each call.
 - [Crowd owners](../effect_owner_count_check.gd) use 48 actors with three separate durations each. After the normal two starts per update, the fixture moves every actor and checks every clock and voice. The 16 ordinary steps need 768 source observations and 768 native lifetime reads. The 4 queued steps require a second check after routing. The alias stages remove the canonical field on even actors only. Odd actors carry a deliberately conflicting alias. A fresh call to the duration owner must still read the live disclosure.
@@ -173,7 +179,7 @@ Older versions use just the first two files. Use `--baseline` only for `136ac38a
 
 - A bow with six installed arrow models is offered before binding, then retried on binding. The first successful offer must send six prefetches. All 32 unchanged advances must run without revisiting the hints. Re-equipping the bow and replacing the ammunition table each revisit the six accepted hints without another native prefetch.
 - Four actors advance through 51 syncs, including stationary updates at fixed and fractional intervals, a turn, a correction, a changed step and a fresh native admission. Each `motion.input` compares the exact scalar inputs with the previous accepted submission for that admission. `motion.field` names the inputs that changed, including the step when it changes alongside other inputs. The trace omits raw motion values. Multiple fields can change in one submission. It never skips the native call. The diagnostic comparison has its own span.
-- On each of 38 stationary ticks the four bodies and two robes each have a clip read, a request and a callback. The checks name the actor, model slot, clip, query site and callback role. The four separate `swap-*` samples read a walking actor's time and length after each advance. The installed `equipment_pixels_check.gd` exercises actual replacements.
+- On stationary ticks, owners 752 and 753 may retain the proven primary run. The other two bodies and two robes still issue requests and callbacks. The checks name the actor, model slot, clip, query site and callback role. The four separate `swap-*` samples read a walking actor's time and length after each advance. The installed `equipment_pixels_check.gd` exercises actual replacements.
 - Three walking stages cover one moving wizard, the second joining and both moving together. `animation.times` distinguishes the primary gait lookup from general validation and follower lookup. `animation.clip_reuse` records a successful same-binding primary lookup used by immediate repeat playback. `walk-side` changes the side through the normal playback setter and requires the independent read even when both sides resolve to the same clip.
 - Five `look-*` stages each check 16 ticks with two observers sharing two roster positions. `look.point` counts collected positions. `look.distance` identifies each observer and candidate. `look.visibility` counts individual numeric and string probes. `look.roster` separates empty and listed exits from searches. The fixture checks the selected ID even when no candidate is visible. These trials exercise target selection, without requesting a head turn.
 - Counts are totals per stage and owner. They cannot establish event order within a coalesced counter. Keep the standalone gait, playback, selection, footfall and equipment tests for behavior.
@@ -216,6 +222,24 @@ Provide only the measured window, or set `generation` and `firstFrame` on a work
 For scaling, vary only the named count on a single build and mode. Missing levels from 0, 1, 2, 4, 8, 16, 32, 64 and 128 are listed. Slopes use adjacent measured levels. Repeated trials have equal weight.
 
 For a stock pair, set `kind` to `stock`, replace `axis` with `"zones": {"analog.operation": "exact stock zone"}`, and use roles `analog` and `stock`. Map only equivalent units and scopes. Missing metrics stay unknown.
+
+### GPU and retail control preflight
+
+From this folder run `py -3.12 preflight.py controls.json` for one [research control](../../../../alloy-host/FRAME-RESEARCH-2027-01-01.md#recommended-sequence-and-stop-conditions). This checks the declared metadata only. It reads no captures, cannot authenticate the installed binaries or live populations and makes no timing claim. Use separate manifests for each control. See [synthetic examples](test_preflight.py).
+
+| `kind` | Runs in order | Output / world render / effective scale |
+|---|---|---|
+| `window` | One client build, full → half → half → full | Half uses 1720×685 / 1720×685 / 100% |
+| `internal` | One client build, full → half → half → full, `aa` set to `fsr` throughout | Half uses 3440×1369 / 1720×684 / 50% |
+| `stock` | One `stock` and one `analog`, either order | Both full |
+
+Full means 3440×1369 / 3440×1369 / 100%. CX rounds 1369 × 0.5 to even for internal scale. Window resizing can also change UI and presentation work.
+
+Use the run records above with equal frame coverage, four active point shadows throughout and distinct paths and sessions. Omit `axis` and `zones`. Add the following fields from each run's evidence.
+
+- Set `cxVersion` to `v0.18.6` and `cxCommit` to the full commit in [PINS](preflight.py) for retail (`d5083fdb`) or standalone (`86a020f8`). Keep the client build identifier in `build`.
+- In `conditions`, record observed output as `viewport`, world render dimensions as `renderSize` (both e.g. `3440x1369`) and integer `scalePercent`. Include `serverContent`, `route`, `sun`, `aa` and `hud` alongside camera and quality. Use matching quality identifiers covering all settings outside the controlled dimensions and scale.
+- In `conditions.counts`, report exact `actors`, `garments`, `effects`, `effectModels`, `emitters`, `particles` and `hudElements` for equivalent observations. Never substitute authored totals, rounded means or zero for unknown observations. Omit an unavailable field to fail the check.
 
 ### Stock Tracy export
 

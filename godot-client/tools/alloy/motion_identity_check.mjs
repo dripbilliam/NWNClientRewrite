@@ -37,6 +37,27 @@ function session(controlled,receipts){
  return {first,deliver,snapshot,ack};
 }
 
+test('only movements for a returned actor carry its reentry serial',()=>{
+ const world=new NetworkWorld(),motion=new RawWorldMotion(),identities=new RawCombatEvents();
+ world.areaId=areaId;
+ const apply=(...records)=>world.apply({kind:'object-updates',complete:true,records});
+ apply(create(1),create(5,other));
+ world.entityDisclosures.token(world.registry.get(id));
+ apply(update(2),remove,create(3),update(4),{...update(6),id:other});
+ const receipt={serial:91,receipts:[{objectId:id}]};
+ const records=motion.records(world,connection,generation,receipt,false,null,identities);
+ assert.deepEqual(records.map(row=>[row.id,row.revision,row.reentrySerial,row.changes.position[0]]),
+  [[id,1,91,3],[id,2,91,4],[other,3,undefined,6]]);
+ const life=world.entityDisclosures.existingToken(world.registry.get(id));
+ assert.ok(life>0);
+ assert.equal(records[0].clientKnownLifetime,life);
+ assert.equal(records[1].clientKnownLifetime,life);
+ apply(update(7));
+ const [later]=motion.records(world,connection,generation,null,false,null,identities);
+ assert.equal(Object.hasOwn(later,'reentrySerial'),false);
+ assert.equal(later.revision,4);
+});
+
 for(const controlled of [false,true])for(const receipts of [false,true]){
  const mode=(controlled?'controlled':'remote')+', receipts '+(receipts?'on':'off');
  test('replacement movement precedes its snapshot and belongs only to the new disclosure, '+mode,()=>{

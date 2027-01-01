@@ -118,7 +118,13 @@ class RawWorldMotion {
   if(JSON.stringify(prior)===encoded){
    this.counts.suppressed++;return {suppressed:true};
   }
-  this.counts.marked++;return {row:{...object,rawMotionRevision:entry.revision}};
+  this.counts.marked++;
+  // The live producer owns plain projected rows through framing. Only a
+  // new, final numeric property can reuse those bytes. A preexisting key
+  // must retain its original order, and a custom serializer owns its output.
+  const appendRevision=!Object.hasOwn(object,'rawMotionRevision')&&!('toJSON' in object)&&
+   Object.getPrototypeOf(object)===Object.prototype&&encoded.startsWith('{')&&encoded.endsWith('}')&&encoded!=='{}';
+  return {row:{...object,rawMotionRevision:entry.revision},appendRevision};
  }
 }
 
