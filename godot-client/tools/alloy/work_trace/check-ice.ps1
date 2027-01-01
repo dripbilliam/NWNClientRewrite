@@ -27,7 +27,7 @@ $godot = Join-Path "$root/godot-client" $runtime.relative
 if ((Get-FileHash -LiteralPath $godot).Hash -ne $runtime.sha256) { throw 'Unexpected Godot runtime.' }
 $cases = @('control','natural')
 $scripts = @($test,'tools/alloy/work_trace_host_check.gd','tools/alloy/program_texture_check.gd',
-         'tools/alloy/live_world.gd','systems/visual_runtime.gd','systems/visual_world.gd',
+         'tools/alloy/live_world.gd','systems/visual_runtime.gd','systems/visual_world.gd','systems/world_audio.gd',
          'systems/native_render/live_world.gd','systems/native_render/effect_world.gd',
          'systems/native_render/effect_model.gd','systems/native_render/placeable_lights.gd')
 if ($WindowAreas) {

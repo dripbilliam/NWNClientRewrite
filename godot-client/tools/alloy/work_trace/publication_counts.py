@@ -98,7 +98,7 @@ def expect_idle(counts, actor, steps):
     return True
 
 
-def motion_predictions(with_fields, retain_idle=False):
+def motion_predictions(with_fields, retain_idle=False, retain_robes=False):
     # Actor 751 turns, then corrects its position. 757 is readmitted under
     # the same gameplay ID. The two other actors remain stationary.
     result = {}
@@ -135,6 +135,13 @@ def motion_predictions(with_fields, retain_idle=False):
                     if phase in ("correct", "quantum", "quantum-repeat"):
                         counts["motion.field", "751/correction_ms", "changed"] = steps
             if retain_idle and phase not in ("prime", "readmit") and expect_idle(counts, actor, steps):
+                continue
+            # A robe and its body each require their own active native run.
+            # Only 751 turns and corrects. Neither admission can use a receipt.
+            if retain_robes and phase not in ("prime", "readmit") and (
+                    actor == "757" or (actor == "751" and phase in ("steady", "fractional", "resume"))):
+                counts[idle_key(actor)] = steps
+                counts["bridge.actor_runs", actor, "returned"] = steps * 2
                 continue
             if phase in ("prime", "steady", "fractional"):
                 # Each wizard has a separate robe playback owner.
@@ -483,7 +490,7 @@ def rig_predictions(effects, control):
     reads("walk-side", "757", 1, 1, 1)
 
 
-def crowd_predictions(control):
+def crowd_predictions(control, reuse_owners=False):
     expected = {}
     actors = 48
     for phase, ticks in (("bound", 16), ("alias", 4), ("queued", 4), ("replace", 3), ("restored", 4)):
@@ -503,11 +510,12 @@ def crowd_predictions(control):
                 prefix = f"{actor}/"
                 counts["effect.owner", prefix + "desired", "read"] = ticks * (2 if control or queued else 1)
                 counts["effect.owner", prefix + "nativeLifetime", "read"] = ticks * (3 if control else 2 if queued else 1)
-                # One check in the record walk, then another on the lead
-                # clock. Never borrow a record check across a callback.
-                counts["effect.input", prefix + "clientKnownLifetime", "read"] = ticks * 2
+                # The settled record walk covers the passive clocks. Queued
+                # events still require fresh evidence for each lead.
+                reads = ticks if reuse_owners and not queued else ticks * 2
+                counts["effect.input", prefix + "clientKnownLifetime", "read"] = reads
                 if control or (phase != "bound" and actor % 2 == 0):
-                    counts["effect.input", prefix + "disclosureLifetime", "read"] = ticks * 2
+                    counts["effect.input", prefix + "disclosureLifetime", "read"] = reads
                 base = 145 if phase == "restored" and actor == 1 else (actor - 1) * 3 + 1
                 for index, visual in enumerate((0, 1, 3)):
                     op = "effect.duration" if index == 0 else "effect.passive"
@@ -552,16 +560,25 @@ def alpha_predictions(prefix, *, direct):
     return expected
 
 
-def position_predictions():
+def position_predictions(audio_control=False, reuse_owners=False):
     stages = {}
     for case in ("grouped", "interleaved", "moving", "writer"):
         counts = Counter()
         writer = case == "writer"
         ticks = 1 if writer else 8
+        for actor in range(1, 2 if writer else 33):
+            # One settled walk. Custom callbacks force four ordinary
+            # validations and end reuse before the three later attempts.
+            leads = 4 if case == "interleaved" else 1
+            reads = (8 if reuse_owners else 9) if writer else ticks * (1 if reuse_owners else 1 + leads)
+            counts["effect.input", f"{actor}/clientKnownLifetime", "read"] = reads
         for i in range(4 if writer else 128):
             owner = 1 + (i % 32 if case == "interleaved" else i // 4)
             key = f"{owner}/voice:{i + 1}"
             counts["effect.position_write", key, "written"] = ticks
+            if audio_control:
+                for op in ("audio.visit", "audio.tick"):
+                    counts[op, f"voice:{i + 1}", "checked"] = ticks
             if writer or case == "interleaved" or i % 4 == 0:
                 counts["effect.position_prepare", key, "prepared"] = ticks
         stages["position-" + case] = counts
@@ -575,7 +592,7 @@ def extra_counts(db, name, label, actor_checks):
         ops = ("effect.order", "effect.owner", "effect.input", "effect.duration", "effect.passive",
                "effect.advance", "effect.release", "effect.start")
     elif name.startswith("position-"):
-        ops = ("effect.position_prepare", "effect.position_write")
+        ops = ("effect.position_prepare", "effect.position_write", "audio.visit", "audio.tick", "effect.input")
     elif name.startswith("parts-"):
         ops = ("effect.part_list", "rig.part_index", "fixture.parts")
     elif name.startswith("alpha-") and name not in PROGRAM_STAGES:
@@ -627,7 +644,7 @@ def extra_counts(db, name, label, actor_checks):
         if op not in ops:
             continue
         key = str(entity)
-        if op == "effect.order":
+        if op in ("effect.order", "audio.visit", "audio.tick"):
             key = resource
         elif name in PROGRAM_STAGES or name.startswith(("parts-", "crowd-", "alpha-", "position-")) or op == "animation.rig_read":
             key += "/" + resource
@@ -709,6 +726,9 @@ def main():
     version.add_argument("--before-idle", action="store_true", help="check the 94 stages before idle retention")
     version.add_argument("--before-live-alpha", action="store_true", help="check 94 stages with idle retention and only the base alpha fixture")
     version.add_argument("--alpha-control", action="store_true", help="check 106 stages before the live world alpha change")
+    version.add_argument("--before-robe", action="store_true", help="check the 110 stages at f0cbb0b8")
+    version.add_argument("--before-owner", action="store_true", help="check robe retention before passive owner reuse")
+    parser.add_argument("--audio-control", action="store_true", help="expect a scan and tick per blank voice in the instrumented control")
     args = parser.parse_args()
     print("| Controlled update | Verified calls |\n| --- | --- |")
     try:
@@ -717,10 +737,13 @@ def main():
                              or args.before_effects)
         crowd_checks = effect_checks and not (args.before_effects or args.effect_control or args.before_crowd)
         retain_idle = crowd_checks and not (args.crowd_control or args.before_idle)
+        retain_robes = retain_idle and not (args.before_live_alpha or args.alpha_control or args.before_robe)
+        reuse_owners = retain_robes and not args.before_owner
+        require(not args.audio_control or args.positions, "audio control requires the position fixture")
         require(not args.native_motion or crowd_checks, "Native motion requires the marked 94-stage fixture")
         effects, lights = predictions(args.baseline, effect_checks, args.effect_control)
         if not args.baseline and not args.original:
-            effects = {**bow_predictions(), **effects, **motion_predictions(not args.before_expansion, retain_idle)}
+            effects = {**bow_predictions(), **effects, **motion_predictions(not args.before_expansion, retain_idle, retain_robes)}
             if not args.before_expansion:
                 effects.update(look_predictions(args.before_walk))
             effects.update(swap_predictions())
@@ -739,7 +762,7 @@ def main():
         verify(args.effects, effects, motion_mode)
         verify(args.lights, lights)
         if crowd_checks:
-            crowd = crowd_predictions(args.crowd_control)
+            crowd = crowd_predictions(args.crowd_control, reuse_owners)
             if retain_idle and not args.before_live_alpha:
                 crowd.update(alpha_predictions("alpha-live-", direct=not args.alpha_control))
                 crowd.update(alpha_predictions("alpha-subclass-", direct=False))
@@ -747,7 +770,7 @@ def main():
         require(bool(args.positions) == (retain_idle and not args.before_live_alpha and not args.alpha_control),
                 "Supply the separate position capture for the current suite only")
         if args.positions:
-            verify(args.positions, position_predictions())
+            verify(args.positions, position_predictions(args.audio_control, reuse_owners))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

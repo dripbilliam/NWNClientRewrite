@@ -1,0 +1,10 @@
+<Project>
+  <Import Project="VulkanCheck.csproj" />
+  <PropertyGroup>
+    <StartupObject>CX.Alloy.EmitterPopulationCheck</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="CheckVulkan.cs;ResidencyCheck.cs" />
+    <Compile Include="$(Cx)/tools/mdlcheck/KeyBif.cs;EmitterPopulationCheck.cs" />
+  </ItemGroup>
+</Project>

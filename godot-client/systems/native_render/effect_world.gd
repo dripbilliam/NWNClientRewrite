@@ -1014,7 +1014,7 @@ func _effect_disclosure(actor: int, source: Dictionary) -> Variant:
 	if Trace.active: Trace.event("effect.input", actor, -1, -1, -1, "disclosureLifetime", "effect_world.gd:_effect_disclosure", "read")
 	return source.get("disclosureLifetime")
 
-func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
+func _advance_bound_duration(entry: Dictionary, delta: float, owners_checked := false) -> int:
 	# Pending public siblings are not admitted. Check the exact entry for
 	# partial owners, then the current actor, disclosure and model as usual.
 	if not indexed_membership or not reuse_selection_inputs: return DurationStep.DECLINED
@@ -1034,16 +1034,22 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 	if state.target54 != actor or (state.programPhaseFa != 2 and state.programPhaseFa != 0) or not state.updateProgramD8 \
 			or not state.attached114 or is_instance_valid(state.proceduralB8):
 		return DurationStep.DECLINED
-	var received: Variant = world.desired.get(actor)
-	if received == null: return DurationStep.DECLINED
-	var source: Dictionary = received.object
-	if not is_same(cached.lifetime, source.get("nativeLifetime")) \
-			or not is_same(cached.disclosure, _effect_disclosure(actor, source)):
-		return DurationStep.DECLINED
+	var passive: bool = state.programPhaseFa == 0 or (runtime._duration_type != 5 and runtime._duration_type != 6)
+	var received: Variant
+	var source: Variant
+	# Only passive clocks can use the uninterrupted record walk. Active
+	# programs need the exact live objects on both sides of their callbacks.
+	if not owners_checked or not passive:
+		received = world.desired.get(actor)
+		if received == null: return DurationStep.DECLINED
+		source = received.object
+		if not is_same(cached.lifetime, source.get("nativeLifetime")) \
+				or not is_same(cached.disclosure, _effect_disclosure(actor, source)):
+			return DurationStep.DECLINED
 	var clock: EffectClock = runtime.clock
 	# 0x140972090 has exactly two ticking program types. A passive duration
 	# with no timer or observable selection still advances its own clock.
-	if state.programPhaseFa == 0 or (runtime._duration_type != 5 and runtime._duration_type != 6):
+	if passive:
 		# A custom clock or phase can run user code during its program reads.
 		if clock == null or clock.get_script() != EffectClock or not runtime.phase is EffectPhases \
 				or runtime.phase.get_script() != EffectPhases or not is_same(clock.runtime, runtime.phase):
@@ -1650,9 +1656,12 @@ func advance(delta: float) -> void:
 		entry.definition=row.definition; delivery.prepared+=1; started+=1
 	Timing.finish("effect_records_ms",phase)
 	phase=Timing.begin()
-	if not _waiting_effect_resumes.is_empty(): _resume_bound_owners()
+	var owners_checked := settled and observe_in_records
+	if not _waiting_effect_resumes.is_empty():
+		owners_checked = false
+		_resume_bound_owners()
 	DropTrace.mark(DropTrace.EFFECT_VISUALS, entries.size())
-	super._process(delta)
+	super._advance_entries(delta, owners_checked)
 	Timing.finish("effect_visual_update_ms",phase)
 func _forget(id: int,reason: String) -> void:
 	record_player_effect(id, reason)

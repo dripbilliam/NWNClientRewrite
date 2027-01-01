@@ -526,13 +526,46 @@ func native_snapshot_transition_waiting() -> bool:return snapshot_transition_wai
 func raw_snapshot_context() -> Dictionary:
 	return {"received":received,"epoch":epoch,"initialized":initialized,"world":world.get_instance_id() if is_instance_valid(world) else 0,"world_generation":int(world.generation) if is_instance_valid(world) else -1,"world_area":int(world.area_id) if is_instance_valid(world) else -1,"ui":gameplay_ui.get_instance_id() if is_instance_valid(gameplay_ui) else 0,"ui_generation":int(gameplay_ui.generation) if is_instance_valid(gameplay_ui) else -1,"ui_area":int(gameplay_ui.area_id) if is_instance_valid(gameplay_ui) else -1}
 func raw_snapshot_current(snapshot: Dictionary,context: Dictionary) -> bool:
-	return not closing and int(snapshot.get("connection",session_connection))==session_connection and session_connection!=cancelled_connection and int(snapshot.serial)==raw_serial and raw_snapshot_context()==context
+	if closing or int(snapshot.get("connection",session_connection))!=session_connection \
+			or session_connection==cancelled_connection or int(snapshot.serial)!=raw_serial: return false
+	# Keep the checks after every callback. Only the two captured boundaries
+	# need dictionaries; compare their scalar fields directly on each return.
+	if context.size()!=9 or context.get("received")!=received or context.get("epoch")!=epoch \
+			or context.get("initialized")!=initialized: return false
+	var has_world := is_instance_valid(world)
+	if context.get("world")!=(world.get_instance_id() if has_world else 0) \
+			or context.get("world_generation")!=(int(world.generation) if has_world else -1) \
+			or context.get("world_area")!=(int(world.area_id) if has_world else -1): return false
+	var has_ui := is_instance_valid(gameplay_ui)
+	return context.get("ui")==(gameplay_ui.get_instance_id() if has_ui else 0) \
+			and context.get("ui_generation")==(int(gameplay_ui.generation) if has_ui else -1) \
+			and context.get("ui_area")==(int(gameplay_ui.area_id) if has_ui else -1)
 func keyboard_context() -> Dictionary:
 	return {} if snapshot_transition_waiting() or (gameplay_ui is GameplayUi and gameplay_ui.playing_options_active) else super.keyboard_context()
 func player_command(value: Dictionary) -> void:
 	if not snapshot_transition_waiting():super.player_command(value)
 var _trace_raw_parent := 0
 var _trace_entry_parent := 0
+
+func _snapshot_wire_trace() -> int:
+	return WorkLog.current() if WorkLog.active and snapshot_wire_depth>0 else 0
+
+static func _wire_number(value: Variant) -> int:
+	# Diagnostics also see rejected messages. Never copy text into a key.
+	if value is int: return value
+	if value is float and is_finite(value) and absf(value)<=9007199254740991.0 and value==floorf(value): return int(value)
+	return -1
+
+func _snapshot_key(message: Dictionary) -> String:
+	return "c%d/g%d/s%d/t%d" % [_wire_number(message.get("connection",session_connection)),
+			_wire_number(message.get("generation")), _wire_number(message.get("serial")), Engine.get_process_frames()]
+
+func _snapshot_trace_parent(message: Dictionary, queued: int) -> int:
+	if _trace_raw_parent and not raw_world.is_empty() and message.get("kind") in ["raw-world-chunk", "raw-world-end"] \
+			and message.get("connection")==raw_world.connection and message.get("generation")==raw_world.generation \
+			and message.get("serial")==raw_world.serial:
+		return _trace_raw_parent
+	return queued
 
 func deliver_snapshot_wire_message(message: Dictionary, wire_bytes: int = 0, queued: int = 0) -> void:
 	var token := 0
@@ -541,9 +574,9 @@ func deliver_snapshot_wire_message(message: Dictionary, wire_bytes: int = 0, que
 		if kind not in ["raw-world-begin", "raw-world-chunk", "raw-world-end", "raw-visual-events", "raw-combat-events",
 				"movement", "raw-creature-reentry", "audio-stream", "particle-stream", "session-reset"]:
 			kind = "other"
-		var parent := _trace_raw_parent if kind in ["raw-world-chunk", "raw-world-end"] else queued
-		token = WorkLog.begin("protocol." + kind, -1, -1, -1, -1, "", "deliver_snapshot_wire_message", parent)
-		if kind == "raw-world-begin": _trace_raw_parent = token
+		var parent := _snapshot_trace_parent(message, queued)
+		var key := _snapshot_key(message) if kind.begins_with("raw-world-") else ""
+		token = WorkLog.begin("protocol." + kind, -1, -1, -1, -1, key, "deliver_snapshot_wire_message", parent)
 	snapshot_wire_depth+=1
 	receive(message)
 	snapshot_wire_depth-=1
@@ -1653,6 +1686,13 @@ func receive_profiled(message: Dictionary) -> void:
 		var motion_message := _apply_actor_reentry_movement(message)
 		var accepted := _apply_world_movement(motion_message)
 		if accepted.is_empty(): return
+		if WorkLog.active:
+			var tick := Engine.get_process_frames()
+			for row: Dictionary in accepted:
+				var key := "c%d/g%d/d%d/r%d/t%d" % [session_connection, epoch, _wire_number(row.get("clientKnownLifetime")),
+						_wire_number(row.get("revision")), tick]
+				WorkLog.event("protocol.motion", _wire_number(row.get("id")), -1, -1, -1, key,
+						"native_session_world.gd:receive_profiled", "accepted")
 		# Entity and visibility observers must share the same admission
 		# decision, including mixed batches with an obsolete disclosure.
 		if accepted.size() != motion_message.records.size():
@@ -1774,6 +1814,9 @@ func receive_profiled(message: Dictionary) -> void:
 				message.data.erase("bridgeReuseArea")
 				message.data.area=accepted_raw_area
 			cancel_snapshot_preparation(false)
+			# Cancellation clears the preceding trace. Only an accepted header
+			# may replace it, including when the next chunk arrives in a later read.
+			_trace_raw_parent = _snapshot_wire_trace()
 			raw_serial=serial; raw_world={"serial":serial,"connection":session_connection,"generation":int(message.generation),"count":count,"data":message.data,"trusted_entry_wire":snapshot_wire_depth>0}; raw_world.data.objects=[]
 			if snapshot_wire_depth > 0 and initialized and int(message.generation) >= epoch:
 				var area: Variant = message.data.get("area")
@@ -1802,7 +1845,7 @@ func receive_profiled(message: Dictionary) -> void:
 				if not snapshot_preparation.seal():fail("Native snapshot metadata count mismatch");return
 				metadata=snapshot_preparation.take(snapshot_preparation_scope(snapshot))
 				if metadata.is_empty():
-					_trace_raw_parent = WorkLog.current() if WorkLog.active else 0
+					_trace_raw_parent = _snapshot_wire_trace()
 					pending_prepared_snapshot=snapshot
 					return
 			commit_raw_snapshot(snapshot,metadata)
@@ -2516,7 +2559,7 @@ func request_disconnect(save_character: bool) -> void:
 	send({"kind":"lobby-cancel-join" if cancel else "lobby-disconnect","saveCharacter":save_character})
 
 func commit_raw_snapshot(snapshot: Dictionary,metadata: Dictionary={}, parent: int=0) -> void:
-	var token := WorkLog.begin("protocol.commit", -1, -1, -1, -1, "", "commit_raw_snapshot", parent) if WorkLog.active else 0
+	var token := WorkLog.begin("protocol.commit", -1, -1, -1, -1, _snapshot_key(snapshot), "commit_raw_snapshot", parent) if WorkLog.active else 0
 	_trace_raw_parent = 0
 	_trace_entry_parent = token
 	_commit_raw_snapshot(snapshot,metadata)
@@ -2868,7 +2911,7 @@ func finish_raw_snapshot_tail(snapshot: Dictionary,context: Dictionary,presentat
 	if not raw_snapshot_current(snapshot,context):return
 	creation_trace("raw-world:ack-before")
 	entry_began=FrameProfile.begin()
-	var work_stage := WorkLog.begin("snapshot.ack", -1, -1, -1, -1, "", "native_session_world.gd:finish_raw_snapshot_tail") if WorkLog.active else 0
+	var work_stage := WorkLog.begin("snapshot.ack", -1, -1, -1, -1, _snapshot_key(snapshot), "native_session_world.gd:finish_raw_snapshot_tail") if WorkLog.active else 0
 	send({"kind":"raw-world-accepted","serial":raw_serial,"generation":snapshot.generation})
 	if creation_runtime.enabled:creation_runtime.acknowledge(creation_runtime_values())
 	if work_stage: WorkLog.end(work_stage)

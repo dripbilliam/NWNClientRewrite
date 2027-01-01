@@ -358,7 +358,9 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
  if(items)env.NWNANALOG_ALLOY_ITEM_CHECK='1';
  const arg=k=>k==='native-shadow-lights'?shadowOverride:undefined;
  const renderConfiguration=require('./native-render-configuration.cjs').resolveNativeRenderConfiguration({arg});
- runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,barProfileTrial,traceHudTravel,
+ const crowdControl=hostState.crowdControl||'';
+ const crowdArm=crowdControl?require('./alloy/crowd_control.cjs').select(crowdControl):null;
+ runInNewContext(renderer[0]+'\n'+live[0],{process:{env},require,chatTrial,barProfileTrial,traceHudTravel,crowdControl,crowdArm,
   loginTrial54:false,preludeTrial:false,barterFixture:false,
   flightTrial:false,driveTrial:false,serverNuiFixture:false,combatTextFixture:false,conversationFixture:false,
   levelClassTrial:false,levelSchoolTrial:false,levelStockTrial:false,levelSubmitTrial:false,
@@ -366,6 +368,35 @@ function receipt(overrides={},active=true,hostState={},functional=false,display=
   identifyFixture:false,associateTrial:false,effectFixture:false,sheetTrial:false,spellActionTrial:false,macroTrial:false,alloyRenderer:true,alloyLiveTrial:active,nativeScreen:'1',arg,renderConfiguration,report,value});
  return report;
 }
+
+test('private crowd controls require both native targets and continuous shadow coverage',()=>{
+ const {select}=require('./alloy/crowd_control.cjs');
+ assert.throws(()=>select('unknown'));
+ for(const [control,width,height,renderWidth,renderHeight] of [
+  ['full',3440,1369,3440,1369],['internal',3440,1369,1720,684],['window',1720,685,1720,685]]){
+  const arm=select(control);
+  assert.equal(arm.profile,'post.aa=fsr\npost.scale='+(control==='internal'?'0.5':'1')+'\n');
+  const check=completeCheck();
+  const samples=check.visits[0].crowdWindow=[100,400].map(frame=>({
+   control,width,height,renderWidth,renderHeight,shadows:4,frame,sun:frame-1,atBudget:frame-2
+  }));
+  if(control==='internal'){
+   for(const scene of [check.visits[0],check.visits[0].travel,check.visits[1]]){
+    Object.assign(scene,{renderWidth:640,targetRenderWidth:640,renderHeight:400,targetRenderHeight:400});
+   }
+   assert.equal(receipt({alloy_live_check:check}).success,false);
+  }
+  const accepts=()=>receipt({alloy_live_check:check},true,{crowdControl:control}).success;
+  assert.equal(accepts(),true,control);
+  const original=samples[1];
+  for(const fault of [{control:''},{width:1},{renderHeight:height+1},{shadows:3},{atBudget:397},{sun:398},{frame:100}]){
+   samples[1]={...original,...fault};
+   assert.equal(accepts(),false,control+' '+JSON.stringify(fault));
+  }
+  samples.pop();
+  assert.equal(accepts(),false);
+ }
+});
 
 test('ordinary close cannot satisfy an Alloy smoke check, and Alloy cannot claim DensePerf success',()=>{
  const passed=receipt();

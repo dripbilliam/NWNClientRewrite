@@ -111,6 +111,8 @@ if(detailsTrial&&(!localOnly||arg('server')!=='127.0.0.1:5135'||process.argv.inc
 const preMainBrowser={profiles:0,joins:0,saves:0,inspects:0,extended:false,filterWrites:0,filterPersisted:false};
 const trialFilter=v=>v?.module==='DensePerf'&&v.hideEmpty===true&&v.hideFull===true&&Object.keys(v).length===3;
 const alloyLiveTrial=process.argv.includes('--alloy-live-trial');
+const crowdControl=alloyLiveTrial&&process.env.NWNANALOG_ALLOY_CROWD_CONTROL||'';
+const crowdArm=crowdControl?require('./alloy/crowd_control.cjs').select(crowdControl):null;
 const traceHudTravel=alloyLiveTrial&&process.argv.includes('--server=127.0.0.1:5135')&&
  process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1'&&process.env.NWNANALOG_ALLOY_HUD_CHECK==='1';
 // The private Policy54 lab observes only successful property sends.
@@ -1157,9 +1159,13 @@ async function finish(reason){
    // castLive is CX's once-per-device log flag and survives area changes.
    const grassReleased=g=>g?.active===false&&g.casters===false&&g.ground===false&&g.pending===false&&g.cascadeMask===0&&g.sampledMask===0&&g.reuseFrames===0&&
     [g.materials,g.held,g.ready,g.classified,g.enrolled,g.aabbEnrolled,g.faces,g.patches,g.resident,g.drawn,g.cards,g.near,g.far].every(n=>n===0);
-   // The functional trial uses CX's selected post scale. The matched
-   // measurements still require a one-to-one world and display target.
-   const renderSize=visit=>functionalOnly
+   // Only the explicit internal-scale trial can use a smaller world
+   // target during measurement. Keep the ordinary parity check at 1:1.
+   if(crowdArm&&!crowdArm.accepts(visits?.[0]?.crowdWindow)){
+    report.success=false;
+    report.failure??='Crowd control did not produce both expected native targets';
+   }
+   const renderSize=visit=>functionalOnly||crowdControl==='internal'
     ? visit.screenW===visit.width&&visit.screenH===visit.height&&visit.swapWidth===visit.width&&visit.swapHeight===visit.height&&
      Number.isSafeInteger(visit.renderWidth)&&visit.renderWidth>0&&visit.renderWidth===visit.targetRenderWidth&&
      Number.isSafeInteger(visit.renderHeight)&&visit.renderHeight>0&&visit.renderHeight===visit.targetRenderHeight
@@ -2499,6 +2505,7 @@ async function finish(reason){
  sourceFiles.push('tools/native-network-message-names.json');
  sourceFiles.push('../src/network_dm_debug_info.js','../src/network_dm_creator.js','../src/dm_creator_tree.js','tools/native-dm-creator-tree.mjs','../src/network_dm_placement.js','tools/native-dm-creator-placement.mjs','../src/network_player_dm.js');
  sourceFiles.push('tools/native-debug-assert-journal.cjs');
+ if(alloyLiveTrial)sourceFiles.push('tools/alloy/crowd_control.cjs');
  sourceFiles.push('tools/native-loading-recording.mjs','tools/native-loading-writer.mjs');
  for(const file of ['tools/raw-visual-events.cjs','tools/native-effects-fixture.mjs','tools/native-particle-crowd-fixture.mjs','tools/native-ranged-fixture.mjs','tools/native-parry-fixture.mjs','tools/native-special-attack-fixture.mjs','systems/native_keyboard.gd','systems/native_data/item_icon.gd','systems/native_control_fonts.gd','tools/alloy/cx_nui.gd','systems/camera_controller.gd','systems/area_environment.gd'])if(!sourceFiles.includes(file))sourceFiles.push(file);
  for(const file of await fs.readdir(path.join(project,'systems')))if(file.endsWith('.gd')&&!sourceFiles.includes('systems/'+file))sourceFiles.push('systems/'+file);
@@ -2581,6 +2588,8 @@ async function finish(reason){
  // A private trial keeps its own install and preferences in both measurement modes.
  const privateRendererTrial=alloyLiveTrial&&localOnly&&arg('server')==='127.0.0.1:5135';
  const timedRendererTrial=privateRendererTrial&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK!=='1';
+ if(crowdArm&&(!timedRendererTrial||process.env.NWNANALOG_ALLOY_CROWD_SAMPLE!=='1'))
+  throw Error('Crowd controls require the private timed crowd trial');
  const trialInstall=privateRendererTrial||movieTrial||(loginTrial&&process.env.NWNANALOG_ALLOY_FUNCTIONAL_CHECK==='1')
   ?process.env.NWNANALOG_CATALOG_TEST_INSTALL:undefined;
  const install=portableData?startup.install:(trialInstall||path.resolve(root,'../FullDecomp/NwnRootInstall')),userDirectory=startup.userDirectory;
@@ -2599,7 +2608,7 @@ async function finish(reason){
   await fs.mkdir(parent,{recursive:true});
   if(await fs.realpath(parent)!==path.join(await fs.realpath(root),'.cache','alloy-host','trial-profiles'))throw Error('Unexpected private trial profile root');
   await fs.mkdir(trialProfile);
-  await fs.writeFile(path.join(trialProfile,'cx.cfg'),timedRendererTrial?'post.scale=1\n':[
+  await fs.writeFile(path.join(trialProfile,'cx.cfg'),timedRendererTrial?(crowdArm?.profile??'post.scale=1\n'):[
    // DensePerf's acceptance run requires native scene resolution. CX defaults to 90%.
    'post.scale=1','quickbar.replace=true','quickbar.lockslots=true','quickbar.rows=2','quickbar.gapx=17','quickbar.gapy=4',
    'quickbar.compass=true','quickbar.keys=F1 Ctrl+J F3 F4 F5 F6 F7 F8 F9 F10 F11 F12',''

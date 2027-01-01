@@ -1,5 +1,6 @@
 extends Node3D
 const DropTrace = preload("res://tools/alloy/frame_drop.gd")
+const AudioTrace := preload("res://tools/alloy/work_trace.gd")
 const Timing=preload("res://systems/native_render/frame_profile.gd")
 const Transfer = preload("res://systems/audio_stream_transfer.gd")
 const State = preload("res://systems/world_sound_state.gd")
@@ -17,6 +18,8 @@ var listener_node: AudioListener3D
 var listener_view: Callable
 var listener_state: Dictionary = {}
 var voices: Dictionary = {}
+var _native_audio := false
+var _blank_effects := 0
 var _active_footsteps: Dictionary = {}
 var resources: Dictionary = {}
 var by_name: Dictionary = {}
@@ -31,6 +34,7 @@ var history: Array = []
 var stats := {"created":0,"played":0,"retired":0,"parked":0,"stereoRejected":0,"failed":0,"imports":0,"cacheHits":0,"listenerUpdates":0}
 
 func configure(owner) -> void:
+	_native_audio = get_script().resource_path == "res://systems/native_render/effect_audio.gd"
 	client = owner;listener_node = AudioListener3D.new();add_child(listener_node)
 	process_priority = 110
 	SoundOptions.clips.gains_refreshed.connect(refresh_clip_gains)
@@ -54,7 +58,13 @@ func set_placed_paused(paused: bool) -> void:
 func create_sound(resource_name: String,effect_id: int = 0) -> int:
 	if closed:return -1
 	serial += 1
-	voices[serial] = {"id":serial,"name":State.resource_ref(resource_name).to_lower(),"effectId":effect_id,"profile":State.profile(),"position":[0.0,0.0,0.0],"requested":false,"resourceId":-1,"player":null,"oneShot":false,"delay":0,"delayStart":0,"stage":"created"}
+	var row := {"id":serial,"name":State.resource_ref(resource_name).to_lower(),"effectId":effect_id,"profile":State.profile(),"position":[0.0,0.0,0.0],"requested":false,"resourceId":-1,"player":null,"oneShot":false,"delay":0,"delayStart":0,"stage":"created"}
+	# A blank duration still owns its position. Only one_shot sets a delay
+	# and it refuses empty names. Reusable placed sounds have no effect ID.
+	if _native_audio and effect_id != 0 and row.name == "":
+		row.blank_effect = true
+		_blank_effects += 1
+	voices[serial] = row
 	stats.created += 1;return serial
 
 func setting(id: int,key: String,value: int) -> void:
@@ -98,6 +108,8 @@ func play(id: int, generated: AudioStreamWAV = null) -> void:
 	if closed or not voices.has(id):return
 	var row: Dictionary = voices[id]
 	if row.name == "":return
+	# Recheck at the only transition to requested, before any callbacks.
+	if _blank_effects and row.erase("blank_effect"): _blank_effects -= 1
 	_stop_player(row);row.requested = true
 	# A synthesized cue and a catalog WAV with the same resref can play concurrently.
 	var key: Variant = row.name if generated == null else [row.name, generated.mix_rate]
@@ -131,6 +143,7 @@ func stop(id: int) -> void:
 func destroy(id: int) -> void:
 	if not voices.has(id):return
 	var row: Dictionary = voices[id];_stop_player(row);voices.erase(id);stats.retired += 1
+	if _blank_effects and row.erase("blank_effect"): _blank_effects -= 1
 	if not closed:_observe(row,"retired")
 	_trim()
 
@@ -177,7 +190,7 @@ func receive(message: Dictionary) -> void:
 
 func _fail_resource(resource: Dictionary) -> void:
 	resource.failed = true;resource.transfer.clear();stats.failed += 1
-	for row in voices.values().duplicate():
+	for row in voices.values():
 		if row.resourceId != resource.id:continue
 		_fail_voice(row)
 
@@ -228,6 +241,7 @@ func _admit_footstep(row: Dictionary) -> bool:
 	return false
 
 func _tick(row: Dictionary) -> void:
+	if AudioTrace.active: AudioTrace.event("audio.tick", -1, -1, -1, -1, "voice:%d" % row.id, "world_audio.gd:_tick", "checked")
 	if not row.requested or not resources.has(row.resourceId):return
 	if row.get("placed", false) and _placed_sounds.paused_at >= 0: return
 	var resource: Dictionary = resources[row.resourceId]
@@ -327,9 +341,13 @@ func advance() -> void:
 	if closed:return
 	_listener()
 	if _placed_sounds != null: _placed_sounds.advance(Time.get_ticks_msec())
-	for row in voices.values().duplicate():
-		if row.delay != 0 and State.delay_due(Time.get_ticks_msec(),row.delayStart,row.delay):row.delay = 0;play(row.id)
-		_tick(row)
+	# values() already snapshots membership and order. A callback can still
+	# start, stop or retire a later row, so inspect it only at its turn.
+	if _blank_effects != voices.size():
+		for row in voices.values():
+			if AudioTrace.active: AudioTrace.event("audio.visit", -1, -1, -1, -1, "voice:%d" % row.id, "world_audio.gd:advance", "checked")
+			if row.delay != 0 and State.delay_due(Time.get_ticks_msec(),row.delayStart,row.delay):row.delay = 0;play(row.id)
+			if not _native_audio or row.requested: _tick(row)
 	retired_players = retired_players.filter(func(reference):return reference.get_ref() != null)
 	retired_playback_refs = retired_playback_refs.filter(func(reference):return reference.get_ref() != null)
 

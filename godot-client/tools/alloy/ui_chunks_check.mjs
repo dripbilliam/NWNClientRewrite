@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {RawWorldDeltas} from '../raw-world-deltas.cjs';
-import {rawWorldFrames} from '../raw-world-frames.cjs';
+import {rawWorldFrames, rawWorldObjectJson} from '../raw-world-frames.cjs';
 
 test('same ordered rows and unchanged scope across two balanced JSON chunks', () => {
   const scope = {connection:9,generation:12};
@@ -40,4 +40,75 @@ test('same ordered rows and unchanged scope across two balanced JSON chunks', ()
     assert.ok(planner.acknowledge({...scope,serial:2}));
     assert.equal(plan(3),null);
   }
+});
+
+test('pairing measures each owned UTF-8 row and its header once at exact wire boundaries', () => {
+  const serial=2, generation=12, connection=9;
+  const chunk = objects => JSON.stringify({kind:'raw-world-chunk',serial,generation,objects,connection});
+  const envelope = Buffer.byteLength(chunk([]));
+  const header = (data,count) => JSON.stringify({kind:'raw-world-begin',serial,generation,count,data,connection});
+  const check = (sizes, groups, {pairChunks=true, reuse=true, beginSize=256, maximum=1024*1024, uncached=false}={}) => {
+    const objects = sizes.map((size,index) => {
+      const row = {id:index+1,name:'☃🐺é"\\'};
+      row.name += 'x'.repeat(size-Buffer.byteLength(JSON.stringify(row)));
+      return row;
+    });
+    const data = {bridgeMode:'delta',bridgeBaseSerial:1,bridgeReuseArea:true,description:'é'};
+    if (reuse) data.bridgeReuseUi=true;
+    data.description += 'x'.repeat(beginSize-Buffer.byteLength(header(data,objects.length)));
+    const begin = header(data,objects.length);
+    const expected = [begin];
+    let first=0;
+    for (const n of groups) {
+      expected.push(chunk(objects.slice(first,first+n)));
+      first+=n;
+    }
+    assert.equal(first,objects.length);
+    expected.push(JSON.stringify({kind:'raw-world-end',serial,generation,connection}));
+    const rows = objects.map(row=>JSON.stringify(row));
+    // The symbol is private comparison data and must stay out of the header.
+    const cached = rows.slice();
+    let encodes=0;
+    if (uncached) {
+      cached[0]=null;
+      const firstRow=objects[0];
+      objects[0]={toJSON() { encodes++; return firstRow; }};
+    }
+    Object.defineProperty(data,rawWorldObjectJson,{value:cached});
+    data.objects=objects;
+    const lengths = [], original=Buffer.byteLength;
+    let actual;
+    try {
+      Buffer.byteLength = (value,encoding) => {
+        lengths.push(value);
+        return original(value,encoding);
+      };
+      actual=[...rawWorldFrames({serial,generation,connection,data,pairChunks},maximum)];
+    } finally {
+      Buffer.byteLength=original;
+    }
+    assert.deepEqual(actual,expected.map(line=>line+'\n'));
+    assert.equal(encodes,uncached?1:0);
+    const counts = {
+      header:lengths.filter(value=>value===begin || value===begin+'\n').length,
+      rows:rows.map(row=>lengths.filter(value=>value===row).length)
+    };
+    assert.deepEqual(counts,{header:1,rows:rows.map(()=>1)});
+  };
+  const equal = Array(16).fill(1024);
+  check(equal,[16],{pairChunks:false});
+  check(equal,[16],{reuse:false});
+  check(equal,[8,8]);
+  check(equal,[8,8],{uncached:true});
+  check(equal,[8,8],{beginSize:4095});
+  check(equal,[16],{beginSize:4096});
+  check(equal,[4,4,4,4],{maximum:5123});
+  check(Array(64).fill(1024),[32,32]);
+  check(Array(65).fill(1024),[64,1]);
+  check([5000,5000,5000],[1,2]); // Equidistant splits keep the first.
+  check([900,4200,7000],[2,1]);
+  const minimum=4096-envelope;
+  check([minimum,minimum],[1,1]);
+  check([minimum-1,minimum+1],[2]);
+  check([minimum+1,minimum-1],[2]);
 });

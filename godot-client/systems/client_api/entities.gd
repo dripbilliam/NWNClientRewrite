@@ -115,15 +115,18 @@ static func valid_id(value: Variant) -> bool:
 static func _integer(value: Variant) -> Variant:
 	return int(value) if (value is int or value is float) and is_finite(float(value)) and float(value)==floor(float(value)) else null
 
+# Both inputs are positive integers. Keep the two identity domains distinct
+# in the private registry without formatting every lifetime into a string.
+# Received fields, public references and API lifetime numbers stay unchanged.
 static func _source_token(source: Dictionary) -> Variant:
 	if source.has("clientKnownLifetime"):
 		var disclosure: Variant=_integer(source.clientKnownLifetime)
 		# An explicit but unusable tagged token must never silently use renderer
 		# identity. The binding rejects it; its session observer invalidates only
 		# this API scope, preserving canonical application/ACK behavior.
-		return "client_disclosure:"+str(disclosure) if disclosure!=null and disclosure>0 and disclosure<=9007199254740991 else null
+		return disclosure if disclosure!=null and disclosure>0 and disclosure<=9007199254740991 else null
 	var token: Variant=_integer(source.get("nativeLifetime"))
-	return "renderer:"+str(token) if token!=null and token>0 else null
+	return -token if token!=null and token>0 else null
 
 func _bind_sources(received_lookup: Callable,presentation_lookup: Callable) -> void:
 	_received_lookup=received_lookup; _presentation_lookup=presentation_lookup
@@ -280,8 +283,13 @@ func _publish(previous_scope: Dictionary,removed: Array,added: Array,updated: Ar
 
 func _apply_boundary(connection: int,generation: int,area_id: int,controlled: Variant,objects: Array,removed_ids: Array,full: bool,player_identity: Dictionary={}) -> bool:
 	if _publishing or not _entry_boundary.is_empty() or connection<0 or generation<0 or not valid_id(area_id) or not _received_lookup.is_valid(): return false
+	# Build the last-wins index during validation, before touching live state.
+	# Even a shadowed or invalid-ID row must pass the disclosure check.
+	var rows: Dictionary={}
 	for object in objects:
-		if object is Dictionary and not object.get("replicationRemoved",false) and object.has("clientKnownLifetime") and _source_token(object)==null: return false
+		if not object is Dictionary: continue
+		if not object.get("replicationRemoved",false) and object.has("clientKnownLifetime") and _source_token(object)==null: return false
+		if valid_id(object.get("id")): rows[int(object.id)]=object
 	if _scope.active and (connection<int(_scope.connection) or connection==int(_scope.connection) and generation<int(_scope.area_generation)): return false
 	var changing_scope: bool=not _scope.active or connection!=_scope.connection or generation!=_scope.area_generation or area_id!=_scope.area_id
 	if changing_scope and not full: return false
@@ -294,10 +302,7 @@ func _apply_boundary(connection: int,generation: int,area_id: int,controlled: Va
 		_player_identity={"available":false,"reason":"identity_not_received"}
 	for id in removed_ids:
 		if valid_id(id): _remove(int(id),"removed",removed)
-	var rows: Dictionary={}
-	for object in objects:
-		_metrics.source_rows+=1
-		if object is Dictionary and valid_id(object.get("id")): rows[int(object.id)]=object
+	_metrics.source_rows+=objects.size()
 	if full:
 		for id in _known.keys():
 			_metrics.full_removal_visits+=1

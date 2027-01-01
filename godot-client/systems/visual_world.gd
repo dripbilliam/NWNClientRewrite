@@ -345,7 +345,7 @@ func _type_scoped_phase_selection() -> bool:
 
 enum DurationStep { DECLINED, PASSIVE, UPDATED, SETTLED }
 
-func _advance_bound_duration(_entry: Dictionary, _delta: float) -> int:
+func _advance_bound_duration(_entry: Dictionary, _delta: float, _owners_checked := false) -> int:
 	return DurationStep.DECLINED
 
 # Status publication can reenter. A contiguous run may only cross rows
@@ -364,6 +364,11 @@ func _trace_effect(op: String, id: int, site: String, resource := "") -> int:
 		"fx:%d:%s" % [id, resource], site)
 
 func _process(delta: float) -> void:
+	_advance_entries(delta)
+
+# The native record walk validates every public owner just before this call.
+# Its result is local to this walk, and ends at the first possible callback.
+func _advance_entries(delta: float, owners_checked := false) -> void:
 	if closed or entries.is_empty(): return
 	var profiling := SelectionTiming.enabled
 	var type_scoped := _type_scoped_phase_selection()
@@ -401,6 +406,7 @@ func _process(delta: float) -> void:
 			if pass_index >= 0 and retiring != (pass_index == 1): continue
 			var phase_started := SelectionTiming.begin() if profiling else 0
 			if entry.areaVisual:
+				owners_checked = false
 				var area_trace := _trace_effect("effect.area", id, "visual_world.gd:_process") if Trace.active else 0
 				_begin(entry)
 				if profiling:
@@ -428,6 +434,7 @@ func _process(delta: float) -> void:
 						block_at_entry[previous_owner] = not blocked_effect_owners.is_empty() and _effect_owner_blocked(previous_owner)
 					suppressed = block_at_entry[previous_owner]
 				if suppressed:
+					owners_checked = false
 					var blocked_trace := _trace_effect("effect.blocked", id, "visual_world.gd:_process") if Trace.active else 0
 					if entry.runtime == null and not entry.definition.is_empty(): _begin(entry)
 					if blocked_trace: Trace.end(blocked_trace, "skipped")
@@ -436,7 +443,7 @@ func _process(delta: float) -> void:
 			var duration: int = DurationStep.DECLINED
 			if durations and not retiring and not entry.transient and entry.privateToken == 0:
 				var bound_trace := _trace_effect("effect.duration", id, "visual_world.gd:_advance_bound_duration") if Trace.active else 0
-				duration = _advance_bound_duration(entry, delta)
+				duration = _advance_bound_duration(entry, delta, owners_checked)
 				if bound_trace:
 					var outcome := "skipped" if duration == DurationStep.DECLINED else "applied"
 					Trace.end(bound_trace, outcome if is_same(entries.get(id), entry) and is_same(entry.runtime, runtime) else "invalidated")
@@ -453,9 +460,13 @@ func _process(delta: float) -> void:
 					SelectionTiming.count("count_effect_selection_settled", 1 + followers)
 					SelectionTiming.finish("effect_passive_update_ms", phase_started)
 					phase_started = SelectionTiming.begin()
-				if not unchanged: _status(entry, "phase")
+				if not unchanged:
+					owners_checked = false
+					_status(entry, "phase")
 				if profiling: SelectionTiming.finish("effect_visual_status_ms", phase_started)
 				continue
+			# Even a SETTLED program may have written a model synchronously.
+			owners_checked = false
 			if duration == DurationStep.DECLINED:
 				if (entry.privateToken == 0 and client.removed_states.get(entry.actor, false)) or ((entry.privateToken != 0 or runtime != null) and not _bound(entry)):
 					if profiling: SelectionTiming.finish("effect_visual_bindings_ms", phase_started)

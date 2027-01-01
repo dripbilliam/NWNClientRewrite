@@ -36,6 +36,8 @@ class PlaybackParts:
 	var wield := []
 	var garments := false
 	var primary_only := false
+	var idle_robe := -1
+	var robe_writer: Callable
 	var tail_or_wing := false
 	var by_scope := {18: [], 243: [], 253: [], 252: []}
 
@@ -53,16 +55,23 @@ class PlaybackParts:
 		garments = not by_scope[18].is_empty() or not by_scope[243].is_empty()
 		tail_or_wing = not by_scope[253].is_empty() or not by_scope[252].is_empty()
 		# Grafted parts can share a single playback recipient.
-		primary_only = body.size() == 1 and body[0] == 0 and wield.is_empty() and not garments and not tail_or_wing
+		var single_body: bool = body.size() == 1 and body[0] == 0 and wield.is_empty() and not tail_or_wing
+		primary_only = single_body and not garments
+		# The only extra recipient we can prove here is one following robe.
+		# Other attachments still use the full ordered Parts dispatch.
+		if single_body and by_scope[18].size() == 1 and by_scope[243].is_empty():
+			idle_robe = by_scope[18][0]
+			robe_writer = models[idle_robe].play_animation
 
 var _bound_parts: PlaybackParts
 
-# A receipt describes the last ordinary tick's successful, single primary
-# request. It is not a playback clock. Every write voids the receipt, even
+# A receipt requires successful writes in normal Parts order (robe then
+# body, or body alone). Every write voids the receipt, even
 # if the request was rejected, nested or had the same clip name.
 const POLE_MODES := [7, 8]
 var playback_writer := 0
 var _idle_ack := false
+var _robe_ack_writer := -1
 var _idle_source: Variant
 var _idle_revision := -1
 var _idle_side := -1
@@ -70,11 +79,14 @@ var _idle_addin := false
 var _primary_writer: Callable
 
 func remember_idle(id: int, source: Dictionary, revision: int, side: int, before: int) -> void:
-	if playback_writer == before + 1 and _idle_ack and gait_binding(id) > 0 and _bound_parts != null \
-			and _bound_parts.primary_only and not model_event.has_connections():
-		_idle_source = source
-		_idle_revision = revision
-		_idle_side = side
+	if not _idle_ack or gait_binding(id) == 0 or _bound_parts == null or model_event.has_connections(): return
+	if _bound_parts.primary_only:
+		if playback_writer != before + 1: return
+	elif _bound_parts.idle_robe < 0 or _robe_ack_writer != before + 1 or playback_writer != before + 2:
+		return
+	_idle_source = source
+	_idle_revision = revision
+	_idle_side = side
 
 func retains_idle(id: int, source: Dictionary, revision: int, side: int) -> bool:
 	if not is_same(source, _idle_source) or revision != _idle_revision or side != _idle_side \
@@ -86,10 +98,23 @@ func retains_idle(id: int, source: Dictionary, revision: int, side: int) -> bool
 			or primary.get("speed") != 1.0 or not primary.get("loop", false) or primary.has("pole_idle") \
 			or (int(entry.context.get("fieldDD", 0)) & 255) in POLE_MODES or entry.has("animation_replacements") \
 			or _entry_clip_name(id, entry, 0, side) != "pause1": return false
+	if _bound_parts.idle_robe >= 0:
+		var index := _bound_parts.idle_robe
+		var robe: Dictionary = entry.models[index]
+		if robe.get("play_animation") != _bound_parts.robe_writer or robe.get("alloy_piece") != index \
+				or robe.get("event_source", false) or not primary.get("event_source", false) \
+				or not _follows_playback(robe) or _playback_scope(robe) != 18 \
+				or robe.get("clip") != "pause1" or robe.get("speed") != 1.0 or not robe.get("loop", false) \
+				or robe.has("pole_idle") or (robe.has("stock_body_owner") and not robe.stock_body_owner.replacement_weapon_completions.is_empty()):
+			return false
+		if not _active_idle_run(id, index): return false
+	return _active_idle_run(id, 0)
+
+func _active_idle_run(id: int, index: int) -> bool:
 	# A positive length can describe an unplayed clip. Require CX's only
 	# active run advancing at the accepted rate. CX retains time, blend
 	# and fade on reuse (DbAnim.Runs), including the initial fade-in.
-	var runs: Variant = ClassDB.class_call_static(&"NwnAlloy", &"actor_runs", _alloy_generation, id, 0)
+	var runs: Variant = ClassDB.class_call_static(&"NwnAlloy", &"actor_runs", _alloy_generation, id, index)
 	if not runs is Array:
 		alloy_error = "Read current idle run: " + str(runs)
 		if _alloy_failure.is_valid(): _alloy_failure.call(alloy_error)
@@ -181,7 +206,9 @@ func _play_animation(clip: String, speed: float, flags: int, start: float, index
 			model.clip = current
 			model.speed = speed
 			model.loop = (flags & 1) == 0
-			_idle_ack = index == 0 and flags == 0 and clip == "pause1" and speed == 1.0 and start == 0.0
+			if flags == 0 and clip == "pause1" and speed == 1.0 and start == 0.0:
+				_idle_ack = index == 0
+				if _bound_parts != null and index == _bound_parts.idle_robe: _robe_ack_writer = playback_writer
 	return alloy_error.is_empty()
 
 # An explicit Gob request takes a model resref. Clip replacements and overlay
@@ -221,6 +248,13 @@ func _admit_actor_runs(runs: Array, look: Variant, index: int) -> void:
 			run.weight18, run.transition1c)
 		if not alloy_error.is_empty(): return
 
+# Callable.bind equality ignores the values of bound arguments. Give each
+# admitted piece a distinct writer so another piece or an earlier admission
+# can't satisfy the idle receipt. Capture the serial once at admission.
+func _piece_writer(index: int, serial: int) -> Callable:
+	return func(clip: String, speed: float, flags: int, start: float) -> bool:
+		return _play_animation(clip, speed, flags, start, index, serial)
+
 func bind_alloy_models(generation: int, id: int, pieces: int, failed: Callable = Callable(), admitting_actor: bool = false) -> String:
 	if _alloy_generation >= 0 or not entities.has(id) or entities[id].models.size() != pieces:
 		return "Alloy model binding disagrees with the admitted rig for " + str(id)
@@ -239,7 +273,7 @@ func bind_alloy_models(generation: int, id: int, pieces: int, failed: Callable =
 	var models: Array = entities[id].models
 	for index in models.size():
 		var model: Dictionary = models[index]
-		var play := _play_animation.bind(index, _binding_serial)
+		var play := _piece_writer(index, _binding_serial) if admitting_actor else _play_animation.bind(index, _binding_serial)
 		if index == 0: _primary_writer = play
 		model.play_animation = play
 		model.alloy_piece = index
@@ -290,6 +324,7 @@ func unbind_alloy_models(generation: int, id: int, resume_gameplay := false) -> 
 		_idle_source = null
 		_idle_ack = false
 		_idle_addin = false
+		_robe_ack_writer = -1
 		error = ClassDB.class_call_static(&"NwnAlloy", &"unbind_actor_events", generation, id, _binding_serial)
 		if error.is_empty() and resume_gameplay and entry != null and _cue_actor_is_live(id, entry):
 			for index in entry.models.size():

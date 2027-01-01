@@ -78,13 +78,17 @@ func _publish(id: int, pivot: Node3D, _color: Variant, world: World) -> bool:
 	if world.has_meta(&"replace"):
 		world.remove_meta(&"replace")
 		_place(world, Vector3(7, 8, 9))
+	if world.has_meta(&"change_future_owner"):
+		var field: String = world.get_meta(&"change_future_owner")
+		world.remove_meta(&"change_future_owner")
+		world.desired[2].object[field] += 1
 	return true
 
 func _snapshot(fx) -> PackedByteArray:
 	var rows := []
 	for entry in fx.entries.values():
 		var runtime = entry.runtime
-		var row := [entry.id, entry.removed, entry.signature, entry.binding == fx.world.instances[1]]
+		var row := [entry.id, entry.removed, entry.signature, entry.binding == fx.world.instances.get(entry.actor)]
 		if runtime != null:
 			var clock = runtime.clock
 			row.append([runtime.state, clock.frames, clock.elapsed_ms, clock.previous_ms, clock.announced])
@@ -196,6 +200,43 @@ func _exercise(pair: Array) -> void:
 	_compare(pair, "changed disclosure", 0.016)
 	_check(fx.entries.is_empty(), "retained stale disclosure")
 
+func _future_owner(field: String) -> void:
+	# A passive clock, a Type 6 writer, then another owner's passive clock.
+	# Only the later owner's received field changes. Its pivot, dictionary
+	# and admission stay in place while the writer's own binding stays valid.
+	var pair := []
+	for retain in [false, true]:
+		var arm = duration_fixture(root, retain, _publish, false)
+		pair.append(arm)
+		var world: World = arm.world
+		var other := Node3D.new()
+		world.add_child(other)
+		world.instances[2] = other
+		world.installed[2] = "actor"
+		world.desired[2] = world.desired[1].duplicate(true)
+		world.desired[2].object.id = 2
+		for visual in [0, 2]:
+			arm.reserve(1, 1, {"visualId":visual, "sourceId":0x7f000000}, false)
+		arm.reserve(2, 1, {"visualId":1, "sourceId":0x7f000000}, false)
+	for tick in 3: _compare(pair, "future owner admission %d" % tick, 0.016)
+	var fx = pair[1]
+	_check(fx.stats.started == 3 and fx._records_settled(), "future owner not admitted")
+	if failures.is_empty():
+		var clock = fx.entries[3].runtime.clock
+		var frames: int = clock.frames
+		_compare(pair, "unchanged future owner " + field, 0.016)
+		_check(clock.frames == frames + 1 and fx._records_settled(), "unchanged owner missed its tick")
+		for arm in pair: arm.world.set_meta(&"change_future_owner", field)
+		_compare(pair, "writer changed future " + field, 0.016)
+		for arm in pair:
+			_check(arm.world.desired[2].object[field] == 2, "writer did not change " + field)
+			_check(arm.entries.keys() == [1, 2] and not arm.records.has(3), "stale future " + field)
+		_check(clock.closed and clock.frames == frames + 1, "stale clock advanced after " + field)
+	for arm in pair:
+		var world: Node = arm.world
+		arm.close()
+		world.free()
+
 func _run() -> void:
 	var pair := [_setup(false), _setup(true)]
 	_exercise(pair)
@@ -203,6 +244,7 @@ func _run() -> void:
 		var world: Node = fx.world
 		fx.close()
 		world.free()
+	for field in ["clientKnownLifetime", "nativeLifetime"]: _future_owner(field)
 	await process_frame
 	if failures.is_empty(): print("Retained duration checks passed ", comparisons)
 	else: printerr(failures)

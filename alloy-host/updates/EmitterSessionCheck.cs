@@ -40,7 +40,7 @@ internal static unsafe class EmitterSessionCheck
     // when the user switches drawing off, then require a fresh upload on return.
     internal static bool Observe(DbId obj, ref int phase)
     {
-        CheckPopulation(obj);
+        EmitterPopulationCheck.CheckPopulation(obj);
         if (phase == 3)
         {
             if (EmitterSim.Armed || AlloyRenderer.HostParticleGroups != 0 || !EmitterSim.CheckBrazierSource(obj))
@@ -92,50 +92,9 @@ internal static unsafe class EmitterSessionCheck
         Console.WriteLine("CX emitter area release verified");
     }
 
-    // The normal record fold publishes membership. Count the installed nodes
-    // even when waiting for a detonation or when particle drawing is disabled.
-    internal static int CheckPopulation(DbId brazier, HashSet<DbId>? shields = null)
-    {
-        if (!SceneDb.Objects.Valid(brazier) || !SceneDb.Scenes.Valid(SceneDb.ObjScene[brazier.Index]))
-            throw new InvalidDataException("Missing installed brazier or scene.");
-        var scene = SceneDb.ObjScene[brazier.Index];
-        var owners = new Dictionary<DbId, HashSet<int>>();
-        for (int k = 0; k < DbInputs.EmitterCount; ++k)
-        {
-            if (!DbInputs.Emitter(k, out var emitter) || !SceneDb.Objects.Valid(emitter.Obj))
-                throw new InvalidDataException($"Stale folded emitter {k}.");
-            var owner = emitter.Obj;
-            if (SceneDb.ObjScene[owner.Index] != scene) continue;
-            if (!owners.TryGetValue(owner, out var nodes)) owners.Add(owner, nodes = []);
-            int part = emitter.Part;
-            if ((uint)(part - SceneDb.ObjPartFirst[owner.Index]) >= (uint)SceneDb.ObjPartCount[owner.Index])
-                throw new InvalidDataException($"Foreign emitter part {owner.Value}/{part}.");
-            int node = SceneDb.PartNode[part];
-            var model = SceneDb.ObjModel[owner.Index];
-            if (!emitter.Enabled || model == null || SceneDb.PartModel[part] != model ||
-                (uint)node >= (uint)model.Nodes.Length || model.Nodes[node].Kind != NodeKind.Emitter ||
-                emitter.Def == null || emitter.Def != model.Nodes[node].Emitter || !nodes.Add(node))
-                throw new InvalidDataException($"Invalid or repeated world emitter {owner.Value}/{part}/{node}.");
-        }
-        if (owners.Count != 2 + (shields?.Count ?? 0) || !owners.ContainsKey(brazier) ||
-            (shields != null && !shields.All(owners.ContainsKey)))
-            throw new InvalidDataException($"Unexpected world emitter owners ({owners.Count}).");
-        foreach (var (owner, nodes) in owners)
-        {
-            var model = SceneDb.ObjModel[owner.Index]!;
-            var (name, expected) = owner == brazier ? ("plc_i05", 5) :
-                shields?.Contains(owner) == true ? ("vdr_eleshield", 3) : ("plc_x0_jar", 3);
-            int authored = model.Nodes.Count(n => n.Kind == NodeKind.Emitter && n.Emitter != null);
-            if (model.Name != name || authored != expected || nodes.Count != expected)
-                throw new InvalidDataException($"Expected {name} x{expected}, got {model.Name} owner={owner.Value} authored={authored} folded={nodes.Count}.");
-            Console.WriteLine($"CX emitter owner={owner.Value} scene={scene.Value} model={name} authored={authored} folded={nodes.Count}");
-        }
-        return owners[brazier].Count;
-    }
-
     internal static void Check(DbId obj)
     {
-        int count = CheckPopulation(obj);
+        int count = EmitterPopulationCheck.CheckPopulation(obj);
         Console.WriteLine($"CX emitter brazier={count} clock={FrameDelta.Delta(0)} armed={EmitterSim.Armed} " +
             $"missing={EmitterSim.Missing} particles={Particles.VkOn}");
     }

@@ -466,6 +466,10 @@ func _crowd_wait_for_draw(visit: Dictionary, tick: int, draws: int) -> void:
 func _crowd_window(world, visit: Dictionary) -> bool:
 	var window: Window = session.root
 	var screen := window.current_screen
+	var control := OS.get_environment("NWNANALOG_ALLOY_CROWD_CONTROL")
+	if control not in ["", "full", "internal", "window"]:
+		_fail("Unknown Alloy crowd control")
+		return false
 	if result.functional_only or result.endpoint != "127.0.0.1:5135" or screen < 0 or screen != result.screen \
 			or screen == DisplayServer.get_primary_screen() or window.mode != Window.MODE_WINDOWED \
 			or session.native_point_shadow_limit() != 4 or not _same_visit(world, visit):
@@ -478,14 +482,25 @@ func _crowd_window(world, visit: Dictionary) -> bool:
 	var issue := ""
 	var samples := []
 	_advance("crowd window", 60)
-	window.mode = Window.MODE_MAXIMIZED
+	var mode := Window.MODE_WINDOWED if control == "window" else Window.MODE_MAXIMIZED
+	if control == "window":
+		var usable := DisplayServer.screen_get_usable_rect(screen)
+		var size := Vector2i(1720, 685)
+		var target := Rect2i(usable.get_center() - size / 2, size)
+		if not usable.encloses(target) or not usable.encloses(Rect2i(target.position, original_size)):
+			_fail("Half-size crowd window would leave the secondary display")
+			return false
+		window.position = target.position
+		window.size = size
+	else:
+		window.mode = mode
 	# Three seconds for the swapchain change, then 36 seconds for at least
 	# two whole ten-second coverage windows free of resizing and loading.
 	for i in 13:
 		await get_tree().create_timer(3.0).timeout
 		if session.closing or not is_processing(): break
 		if not _same_visit(world, visit) or session._alloy_renderer != renderer or not renderer.world_presented(world, visit.epoch) \
-				or window.current_screen != screen or screen == DisplayServer.get_primary_screen() or window.mode != Window.MODE_MAXIMIZED \
+				or window.current_screen != screen or screen == DisplayServer.get_primary_screen() or window.mode != mode \
 				or renderer.frame_count <= last or (i > 0 and window.size != Vector2i(samples[0].width, samples[0].height)):
 			issue = "Crowd sample lost its world, presentations or secondary window"
 			break
@@ -496,7 +511,7 @@ func _crowd_window(world, visit: Dictionary) -> bool:
 		if state.is_empty() or state.generation != visit.generation or state.frames != state.presents \
 				or not state.surfaceAligned or not state.surfaceVisible or state.faults or state.skipped \
 				or not _point_shadows_at_budget(state, 4) or not Presenter.window_sizes_match(state, window.size) \
-				or Vector2i(state.renderWidth, state.renderHeight) != window.size:
+				or (control != "internal" and Vector2i(state.renderWidth, state.renderHeight) != window.size):
 			issue = "Crowd sample lost the native viewport or shadow budget"
 			break
 		if not state.get("timing") is Dictionary or state.timing.get("gpu_frames", -1) != state.frames:
@@ -506,6 +521,7 @@ func _crowd_window(world, visit: Dictionary) -> bool:
 			issue = "Could not observe the crowd window draw boundary"
 			break
 		samples.append({"frame":state.frames, "actors":state.actors, "poseOwners":state.poseOwners,
+				"control":control, "renderWidth":state.renderWidth, "renderHeight":state.renderHeight,
 				"appDraws":Engine.get_frames_drawn(),
 				"timing":state.timing, "gpuPassMs":state.gpuPassMs,
 				"atBudget":state.shadows.framesAtBudget, "sun":state.shadows.sunFrames,

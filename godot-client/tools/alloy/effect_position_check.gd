@@ -8,13 +8,84 @@ const ACTORS := 32
 const VOICES := 4
 const TICKS := 8
 
+class AudioHost extends RefCounted:
+	var pivots := {}
+	var controlled_id := 0
+	var world_scope := {"ticket":1}
+	var requests := []
+	var on_first: Callable
+
+	func command(value: Dictionary) -> void:
+		if value.kind != "world-audio-resource": return
+		requests.append(value.name)
+		if value.name == "first": on_first.call()
+
+class CustomAudio extends "res://systems/native_render/effect_audio.gd":
+	var calls := []
+
+	func _tick(row: Dictionary) -> void:
+		calls.append(row.id)
+
 func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
-	var ok := run_counts(root, Callable())
+	var ok := run_counts(root, Callable()) and _audio_lifetime()
 	if ok: print("Effect position checks passed")
+	else: printerr("Effect position or audio lifetime check failed")
 	quit(0 if ok else 1)
+
+static func _due(audio, resource: String) -> int:
+	var id: int = audio.one_shot(resource, null, 0.0, 8, 1)
+	audio.voices[id].delayStart = (Time.get_ticks_msec() - 100) & 0xffffffff
+	return id
+
+static func _mixed(audio, host: AudioHost) -> bool:
+	var quiet: int = audio.create_sound("", 1)
+	var first := _due(audio, "first")
+	var changed: int = audio.create_sound("", 2)
+	var dropped := _due(audio, "dropped")
+	var last := _due(audio, "last")
+	audio.play(quiet)
+	if audio._blank_effects != 2 or audio.voices[quiet].requested: return false
+	# No resource is delivered. The first request starts a later retained
+	# voice, withdraws another, then adds a due voice outside this snapshot.
+	host.on_first = func():
+		audio.voices[changed].name = "changed"
+		audio.play(changed)
+		audio.destroy(dropped)
+		_due(audio, "added")
+	audio.advance()
+	host.on_first = Callable()
+	if host.requests != ["first", "changed", "last"] or audio._blank_effects != 1 \
+			or audio.voices.has(dropped) or not audio.voices[changed].requested: return false
+	audio.advance()
+	if host.requests != ["first", "changed", "last", "added"]: return false
+	for id in [first, changed, last, audio.serial]: audio.destroy(id)
+	audio.stop(quiet)
+	audio.advance()
+	return audio.voices.keys() == [quiet] and audio._blank_effects == 1 \
+			and audio.voices[quiet].stage == "stopped" and audio.stats.retired == 5
+
+func _audio_lifetime() -> bool:
+	var host := AudioHost.new()
+	var audio := Fixture.Audio.new()
+	root.add_child(audio)
+	audio.configure(host)
+	var ok := _mixed(audio, host)
+	audio.close()
+	ok = ok and audio._blank_effects == 0 and audio.voices.is_empty()
+	audio.free()
+	# A substitute tick may observe even the never-played handles.
+	var custom := CustomAudio.new()
+	root.add_child(custom)
+	custom.configure(host)
+	var id := custom.create_sound("", 3)
+	custom.advance()
+	ok = ok and custom.calls == [id]
+	custom.close()
+	custom.free()
+	return ok
 
 static func _fixture(tree_root: Node, actors: int, interleaved: bool):
 	var fx = Fixture.duration_fixture(tree_root, true, func(_id, _pivot, _rgb, _world): return false, false)
@@ -92,6 +163,7 @@ static func _ticks(fx, rows: Array, moving: int) -> bool:
 		_poison(rows)
 		var delta := 1.0 / 60.0 if tick % 2 == 0 else 0.01225
 		fx.advance(delta)
+		fx.world_audio.advance()
 		for row in rows:
 			if not _check_step(fx, row, delta, fx.world.instances[row.actor].global_position):
 				printerr("Unexpected position or clock at step ", tick, " voice ", row.id)
@@ -116,6 +188,7 @@ static func _writer(fx, rows: Array, alias: bool) -> bool:
 		if alias or row.id == 2: row.runtime.phase.clock_sound_position = writer
 	_poison(rows)
 	fx.advance(0.00725)
+	audio.advance()
 	audio.visual_clock_writer = original
 	for row in rows: row.runtime.phase.clock_sound_position = original
 	if calls != ([1, 2, 3, 4] if alias else [2]): return false
