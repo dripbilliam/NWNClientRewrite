@@ -180,7 +180,7 @@ func _publish_pivot_pose(id: Variant) -> void:
 		# Recompute zero in either sign, and never admit a nonfinite cache hit.
 		actor[OWNED_PIVOT_YAW] = yaw if is_finite(yaw) else NAN
 
-func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, combat_mode: Variant = null, gait: Dictionary = NO_GAIT, path_tick_finished: bool = false) -> void:
+func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Variant = null, observes_motion: bool = false, combat_mode: Variant = null, gait: Dictionary = NO_GAIT, path_tick_finished: bool = false, idle_source: Variant = null, revision: int = -1) -> void:
 	var work := Trace.begin("animation.ensure", id, -1, -1, -1, "", "combat_animation.gd:base_frame") if Trace.active else 0
 	var s := ensure(id)
 	if work: Trace.end(work, "missing" if s.is_empty() else "ready")
@@ -261,6 +261,22 @@ func base_frame(id: int, animation: int, speed: float = 1.0, remaining_path: Var
 					if measured and Trace.active:
 						Trace.event("animation.clip_reuse", id, int(s.lifetime), -1, -1, str(gait_animation),
 								"combat_animation.gd:base_frame", "primary")
+					# The original creature tick can finish steady idle without a new
+					# SetBaseAnimation. Never cancel an explicit playback or cue.
+					if idle_source != null and animation == 0 and gait.is_empty() and loop and speed == 1.0 \
+							and remaining_path is bool and not remaining_path and not path_tick_finished \
+							and s.base == 0 and s.visual == 0 and s.speed == speed and s.pending == null \
+							and s.action == null and pending.is_empty() and not s.has("resting_stance_recheck") \
+							and int(receipt.get("word", 0)) == 0 and not receipt.get("immediate_set", false):
+						var side := int(s.context.get("fieldE0", 0))
+						if target.retains_idle(id, idle_source, revision, side):
+							if Trace.active: Trace.event("animation.idle_retained", id, int(s.lifetime), -1, -1, "pause1",
+									"combat_animation.gd:base_frame", "active")
+							return
+						var writer: int = target.playback_writer
+						if _play_ensured(s, id, animation, speed, loop, false, 0.0, false, false):
+							target.remember_idle(id, idle_source, revision, side, writer)
+						return
 					_play_ensured(s, id, gait_animation, speed, loop, false, gait_start, false, false, measured)
 					return
 			# CNWCAnimBase::PlayAnimation 0x140966bfa–c01 resolves either

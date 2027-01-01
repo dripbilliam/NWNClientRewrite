@@ -129,13 +129,14 @@ func receive(message: Dictionary) -> void:
 		if row.get("action","") not in ["cast-animation","attack-animation","whirlwind-reaction","whirlwind-cue"]: continue
 		if pending.size()>=512: stats.overflow+=1; continue
 		pending.append({"row":row.duplicate(true),"received":Time.get_ticks_msec()}); stats.received+=1
-func base_frame(id: int,animation: int,speed: float,remaining_path: Variant=null,combat_mode: Variant=null,gait: Dictionary=Combat.NO_GAIT,path_tick_finished: bool=false) -> void:
+func base_frame(id: int,animation: int,speed: float,remaining_path: Variant=null,combat_mode: Variant=null,gait: Dictionary=Combat.NO_GAIT,path_tick_finished: bool=false,idle_source: Variant=null,revision: int=-1) -> void:
 	if closed: return
 	var began := FrameProfile.begin() if profile_base else 0
 	# A just-received cue is still owned here until update hands it off.
 	if combat_mode!=null and not pending.is_empty() and (animation==9 or Combat.resting_stance(animation,combat_mode)!=animation):
 		if pending.any(func(entry): return int(entry.row.id)==id): combat_mode=null
-	engine.base_frame(id,animation,speed,remaining_path,true,combat_mode,gait,path_tick_finished)
+	engine.base_frame(id,animation,speed,remaining_path,true,combat_mode,gait,path_tick_finished,
+			idle_source if pending.is_empty() else null,revision)
 	if began > 0:
 		FrameProfile.finish("rig_base_observe_ms", began)
 		FrameProfile.count("count_rig_base_observations", 1)

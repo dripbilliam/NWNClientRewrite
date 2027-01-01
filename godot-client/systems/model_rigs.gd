@@ -57,6 +57,47 @@ class PlaybackParts:
 
 var _bound_parts: PlaybackParts
 
+# A receipt describes the last ordinary tick's successful, single primary
+# request. It is not a playback clock. Every write voids the receipt, even
+# if the request was rejected, nested or had the same clip name.
+const POLE_MODES := [7, 8]
+var playback_writer := 0
+var _idle_ack := false
+var _idle_source: Variant
+var _idle_revision := -1
+var _idle_side := -1
+var _idle_addin := false
+var _primary_writer: Callable
+
+func remember_idle(id: int, source: Dictionary, revision: int, side: int, before: int) -> void:
+	if playback_writer == before + 1 and _idle_ack and gait_binding(id) > 0 and _bound_parts != null \
+			and _bound_parts.primary_only and not model_event.has_connections():
+		_idle_source = source
+		_idle_revision = revision
+		_idle_side = side
+
+func retains_idle(id: int, source: Dictionary, revision: int, side: int) -> bool:
+	if not is_same(source, _idle_source) or revision != _idle_revision or side != _idle_side \
+			or _idle_addin or gait_binding(id) == 0 or model_event.has_connections(): return false
+	var entry: Dictionary = entities[id]
+	var primary: Dictionary = entry.models[0]
+	if primary.get("play_animation") != _primary_writer or primary.get("alloy_piece") != 0 \
+			or entry.animation != 0 or entry.side != side or primary.get("clip") != "pause1" \
+			or primary.get("speed") != 1.0 or not primary.get("loop", false) or primary.has("pole_idle") \
+			or (int(entry.context.get("fieldDD", 0)) & 255) in POLE_MODES or entry.has("animation_replacements") \
+			or _entry_clip_name(id, entry, 0, side) != "pause1": return false
+	# A positive length can describe an unplayed clip. Require CX's only
+	# active run advancing at the accepted rate. CX retains time, blend
+	# and fade on reuse (DbAnim.Runs), including the initial fade-in.
+	var runs: Variant = ClassDB.class_call_static(&"NwnAlloy", &"actor_runs", _alloy_generation, id, 0)
+	if not runs is Array:
+		alloy_error = "Read current idle run: " + str(runs)
+		if _alloy_failure.is_valid(): _alloy_failure.call(alloy_error)
+		return false
+	if runs.size() != 1: return false
+	var run: Array = runs[0]
+	return run[0] == "pause1" and run[1] == 0 and run[2] == 1.0 and run[3] > 0.0 and run[4] > 0.0
+
 # CX detected a touchdown in a clip with no authored footstep cue.
 func alloy_footfall(generation: int, id: int, binding: int) -> bool:
 	if not _actor_events_bound or generation != _alloy_generation or id != _alloy_object or binding != _binding_serial:
@@ -111,6 +152,9 @@ func alloy_animation_event(generation: int, id: int, binding: int, index: int, e
 
 func _play_animation(clip: String, speed: float, flags: int, start: float, index: int, serial: int) -> bool:
 	if serial != _binding_serial or _alloy_generation < 0 or not alloy_error.is_empty(): return false
+	playback_writer += 1
+	_idle_source = null
+	_idle_ack = false
 	var trace := Trace.begin("animation.request", _alloy_object, -1, -1, -1, "%d:%d:%s" % [serial, index, clip],
 		"model_rigs.gd:_play_animation") if Trace.active else 0
 	var result: String = ClassDB.class_call_static(&"NwnAlloy", &"request_animation",
@@ -137,16 +181,21 @@ func _play_animation(clip: String, speed: float, flags: int, start: float, index
 			model.clip = current
 			model.speed = speed
 			model.loop = (flags & 1) == 0
+			_idle_ack = index == 0 and flags == 0 and clip == "pause1" and speed == 1.0 and start == 0.0
 	return alloy_error.is_empty()
 
 # An explicit Gob request takes a model resref. Clip replacements and overlay
 # flags do not select a model. Keep the extra source entirely in CX.
 func load_add_in_animations(id: int, index: int, resref: String) -> String:
 	if id != _alloy_object or _alloy_generation < 0: return "No bound Alloy animation owner for " + str(id)
+	_idle_source = null
+	_idle_addin = true
 	return ClassDB.class_call_static(&"NwnAlloy", &"load_add_in_animations", _alloy_generation, id, index, resref)
 
 func remove_add_in_animations(id: int, index: int) -> String:
 	if id != _alloy_object or _alloy_generation < 0: return "No bound Alloy animation owner for " + str(id)
+	_idle_source = null
+	_idle_addin = true
 	return ClassDB.class_call_static(&"NwnAlloy", &"remove_add_in_animations", _alloy_generation, id, index)
 
 func _send_animation(clip: String, speed: float, flags: int, start: float, index: int, initial_run := false) -> String:
@@ -191,6 +240,7 @@ func bind_alloy_models(generation: int, id: int, pieces: int, failed: Callable =
 	for index in models.size():
 		var model: Dictionary = models[index]
 		var play := _play_animation.bind(index, _binding_serial)
+		if index == 0: _primary_writer = play
 		model.play_animation = play
 		model.alloy_piece = index
 		# Admission can occur partway through a run. Seed the active queues
@@ -237,6 +287,9 @@ func unbind_alloy_models(generation: int, id: int, resume_gameplay := false) -> 
 	var entry: Variant = entities.get(id)
 	if _actor_events_bound:
 		_actor_events_bound = false
+		_idle_source = null
+		_idle_ack = false
+		_idle_addin = false
 		error = ClassDB.class_call_static(&"NwnAlloy", &"unbind_actor_events", generation, id, _binding_serial)
 		if error.is_empty() and resume_gameplay and entry != null and _cue_actor_is_live(id, entry):
 			for index in entry.models.size():
@@ -246,6 +299,7 @@ func unbind_alloy_models(generation: int, id: int, resume_gameplay := false) -> 
 					break
 				snapshots.append(runs)
 	_bound_parts = null
+	_primary_writer = Callable()
 	_alloy_generation = -1
 	_alloy_object = -1
 	_alloy_failure = Callable()
@@ -949,7 +1003,6 @@ func _sync_pole_idle(entry: Dictionary, model: Dictionary, owner: CreatureBodyPl
 	var loop: bool = model.loop if bound else owner.loop
 	var desired := ""
 	const EMPTY_CONTEXT := {}
-	const POLE_MODES := [7, 8]
 	if animation == 0 and loop and clip == "pause1" and (int(entry.get("context", EMPTY_CONTEXT).get("fieldDD", 0)) & 0xff) in POLE_MODES:
 		var name := _remapped_animation_name(entry, "plpause1")
 		if name not in ["", "null", "current", clip] and (model.has("play_animation") or model.names.has(name) or not _deferred_clip(model, name).is_empty()):

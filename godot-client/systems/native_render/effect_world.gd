@@ -512,7 +512,8 @@ func _publish_alpha_commands(effect_id: int,actor_id: int,token: int,commands: A
 	const NativeActor := preload("res://systems/native_render/actor_instance.gd")
 	var direct: bool = constant_alpha != null and updating and not stopping and not target.predecessor \
 			and is_same(commands, _CONSTANT_ALPHA) and get_script().resource_path == "res://systems/native_render/effect_world.gd" \
-			and world is Node and world.get_script() is GDScript and world.get_script().resource_path == "res://systems/native_render/live_world.gd" \
+			and world is Node and world.get_script() is GDScript and world.get_script().resource_path in [
+				"res://systems/native_render/live_world.gd", "res://systems/native_render/live_world_pending_appearances.gd"] \
 			and instance.get_script() == NativeActor and instance.actor_alpha is RefCounted \
 			and instance.actor_alpha.get_script() == NativeActor.ActorAlpha and instance.has_meta(ACTOR_PROGRAM_TOUCHED)
 	var model_indices: Array
@@ -1043,13 +1044,18 @@ func _advance_bound_duration(entry: Dictionary, delta: float) -> int:
 	# 0x140972090 has exactly two ticking program types. A passive duration
 	# with no timer or observable selection still advances its own clock.
 	if state.programPhaseFa == 0 or (runtime._duration_type != 5 and runtime._duration_type != 6):
+		# A custom clock or phase can run user code during its program reads.
+		if clock == null or clock.get_script() != EffectClock or not runtime.phase is EffectPhases \
+				or runtime.phase.get_script() != EffectPhases or not is_same(clock.runtime, runtime.phase):
+			return DurationStep.DECLINED
 		# Never extend a shared admission past an arbitrary sound writer.
 		# Even an empty SoundDuration usually has a live +0x118 handle.
 		if state.sound118 != null and (not is_instance_valid(world_audio) \
 				or world_audio.get_script() != Runtime.NativeEffectAudio \
+				or world_audio.visual_clock_writer != world_audio.move_visual_clock \
 				or runtime.phase.clock_sound_position != world_audio.visual_clock_writer):
 			return DurationStep.DECLINED
-		if not clock.advance_passive(delta, pivot, runtime): return DurationStep.DECLINED
+		if not clock.advance_passive(delta, pivot, runtime, world_audio): return DurationStep.DECLINED
 		if not cached.selection_candidates.is_empty() and _needs_selection(cached.selection_candidates, _selection_type(state)):
 			return DurationStep.UPDATED
 		return DurationStep.PASSIVE
@@ -1106,8 +1112,11 @@ func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) 
 	var proven_type: int = -1 if cached.selection_candidates.is_empty() else _selection_type(first.runtime.state)
 	var pivot: Node3D = first.binding
 	var sound_writer: Callable
-	if is_instance_valid(world_audio) and world_audio.get_script() == Runtime.NativeEffectAudio:
+	if is_instance_valid(world_audio) and world_audio.get_script() == Runtime.NativeEffectAudio \
+			and world_audio.visual_clock_writer == world_audio.move_visual_clock:
 		sound_writer = world_audio.visual_clock_writer
+	# Local to this uninterrupted run. Silent entries do not prepare a point.
+	var prepared: bool = first.runtime.state.sound118 != null
 	var index := next
 	while index < ids.size():
 		var entry: Variant = entries.get(ids[index])
@@ -1116,24 +1125,22 @@ func _passive_followers(first: Dictionary, ids: Array, next: int, delta: float) 
 		if partial != null and not is_same(partial.get(entry.id), entry): break
 		var runtime := entry.runtime as Runtime
 		if runtime == null or runtime.pending_geometry or not runtime._ordinary_phase_host_read or runtime._target_id != actor or runtime._target_token != 0: break
+		var clock := runtime.clock as EffectClock
+		if clock == null or clock.get_script() != EffectClock or not runtime.phase is EffectPhases \
+				or runtime.phase.get_script() != EffectPhases or not is_same(clock.runtime, runtime.phase): break
 		# Active opacity and colour programs have their own ordered callbacks.
-		# Leave them for the next main-list step before testing a passive clock.
-		if runtime._duration_type == 5 or runtime._duration_type == 6:
-			var active_clock := runtime.clock as EffectClock
-			if active_clock != null and active_clock.get_script() == EffectClock \
-					and active_clock.runtime is EffectPhases and active_clock.runtime.get_script() == EffectPhases \
-					and active_clock.runtime.passive_duration_id < 0: break
+		if (runtime._duration_type == 5 or runtime._duration_type == 6) and clock.runtime.passive_duration_id < 0: break
 		var state := runtime.state
 		if state.target54 != actor or not state.attached114 \
 				or not state.updateProgramD8 or is_instance_valid(state.proceduralB8) \
 				or not _duration_status_current(entry, state): break
 		if state.sound118 != null and runtime.phase.clock_sound_position != sound_writer: break
 		if proven_type >= 0 and _selection_type(state) != proven_type: break
-		var clock: EffectClock = runtime.clock
 		var trace := _trace_effect("effect.passive", entry.id, "effect_world.gd:_passive_followers") if Trace.active else 0
-		var advanced := clock.advance_passive(delta, pivot, runtime)
+		var advanced := clock.advance_passive(delta, pivot, runtime, world_audio, prepared)
 		if trace: Trace.end(trace, "applied" if advanced else "skipped")
 		if not advanced: break
+		if state.sound118 != null: prepared = true
 		index += 1
 	return index - next
 

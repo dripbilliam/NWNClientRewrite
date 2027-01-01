@@ -84,7 +84,21 @@ def bow_predictions():
     return result
 
 
-def motion_predictions(with_fields):
+def idle_key(actor):
+    return "animation.idle_retained", actor + "/pause1", "active"
+
+
+def expect_idle(counts, actor, steps):
+    # The two single-model controls can keep their live idle only after
+    # the first regular observation. The wizards have separate robe runs.
+    if actor not in ("752", "753"):
+        return False
+    counts[idle_key(actor)] = steps
+    counts["bridge.actor_runs", actor, "returned"] = steps
+    return True
+
+
+def motion_predictions(with_fields, retain_idle=False):
     # Actor 751 turns, then corrects its position. 757 is readmitted under
     # the same gameplay ID. The two other actors remain stationary.
     result = {}
@@ -102,6 +116,8 @@ def motion_predictions(with_fields):
                 pose, step_only = steps, 0
             if actor == "757" and phase == "readmit":
                 first = pose = 1
+                # Read every piece before handing playback back to gameplay.
+                counts["bridge.actor_runs", actor, "returned"] = 15
             counts["bridge.actor_pose", actor, "returned"] = pose
             counts["motion.input", actor, "first"] = first
             counts["motion.input", actor, "changed"] = changed
@@ -118,7 +134,9 @@ def motion_predictions(with_fields):
                         counts["motion.field", "751/desired_x", "changed"] = 1
                     if phase in ("correct", "quantum", "quantum-repeat"):
                         counts["motion.field", "751/correction_ms", "changed"] = steps
-            if phase in ("steady", "fractional"):
+            if retain_idle and phase not in ("prime", "readmit") and expect_idle(counts, actor, steps):
+                continue
+            if phase in ("prime", "steady", "fractional"):
                 # Each wizard has a separate robe playback owner.
                 pieces = {"751": (0, 11), "757": (0, 10)}.get(actor, (0,))
                 for op in ("bridge.request_animation", "bridge.animation_times", "bridge.callback.animation"):
@@ -166,7 +184,7 @@ def look_predictions(previous):
     return result
 
 
-def walk_predictions(before_walk):
+def walk_predictions(before_walk, retain_idle=False, native_motion=False):
     result = {}
     for phase, steps in (("one", 16), ("join", 1), ("two", 16)):
         counts = Counter({("bridge.advance_world_scene", "", "returned"): steps})
@@ -175,7 +193,10 @@ def walk_predictions(before_walk):
             # wizards publish poses, even before the second walk begins.
             correcting = actor == "751" and phase == "one"
             joining = actor == "751" and phase == "join"
-            counts["motion.update", actor, "changed" if robe else "unchanged"] = steps
+            # Native settlement bypasses the script callback for stationary
+            # rows only. Both paths still publish every motion input below.
+            if robe or not native_motion:
+                counts["motion.update", actor, "changed" if robe else "unchanged"] = steps
             counts["motion.input", actor, "changed" if robe else "identical"] = steps
             counts["motion.publish", actor, "submitted"] = steps
             counts["bridge.actor_motion", actor, "returned"] = steps
@@ -193,6 +214,8 @@ def walk_predictions(before_walk):
                     counts["motion.field", "751/animation", "changed"] = 1
                     counts["motion.field", "751/waypoints", "changed"] = 1
 
+            if retain_idle and expect_idle(counts, actor, steps):
+                continue
             # Both models report each footstep. Only the primary consumes it.
             feet = 2 if correcting or (actor == "757" and phase == "two") else 0
             pieces = (0, robe) if robe else (0,)
@@ -302,8 +325,7 @@ def delta_predictions(before):
     return result
 
 
-# Raw lifecycle consumers are optional. CX always receives and completes
-# each request, including every repeated body and garment animation.
+# Raw lifecycle consumers are optional. Every issued request reaches CX.
 POSE_OPS = ("pose.scale", "pose.cast", "pose.special", "pose.equipment", "animation.ensure", "animation.pivot",
             "animation.validate", "animation.recipient", "animation.serial", "animation.normalize",
             "animation.replacement_serial")
@@ -318,6 +340,8 @@ def pose_predictions(counts, before, ticks=1, listeners=(), walkers_only=False):
             counts[op, actor, "observed"] = ticks
         counts["animation.ensure", actor, "ready"] = ticks
         counts["animation.pivot", actor, "checked"] = ticks
+        if counts[idle_key(actor)]:
+            continue
         counts["animation.validate", actor, "gait" if robe else "lookup"] = ticks
         if before and robe:
             counts["animation.replacement_serial", actor + "/0", "read"] = ticks
@@ -429,6 +453,8 @@ def program_predictions(effects, control):
 
 def rig_predictions(effects, control):
     def reads(name, actor, dispatch, length, primary):
+        if effects[name][idle_key(actor)]:
+            return
         # The old nested clip_name call repeated both has and the subscript.
         for site, calls, probes in (("dispatch", dispatch, 4), ("length", length, 4), ("primary", primary, 3)):
             if calls:
@@ -504,20 +530,42 @@ def crowd_predictions(control):
             counts["rig.part_index", source + "/0", "built"] = 1
         expected["parts-" + phase] = counts
 
+    expected.update(alpha_predictions("alpha-", direct=not control))
+    return expected
+
+
+def alpha_predictions(prefix, *, direct):
+    expected = {}
     active = "1/fx:3:v:2"
     for phase, calls in (("owner", 32), ("nested", 2), ("first-touch", 1), ("custom-layer", 1),
                          ("changed", 2), ("custom", 2)):
         writes = calls - int(phase == "custom")
         counts = Counter({("effect.alpha_write", active, "accepted"): writes})
-        if control or phase not in ("owner", "nested"):
+        if not direct or phase not in ("owner", "nested"):
             counts["effect.alpha_indices", active, "selected"] = calls
             counts["effect.alpha_recheck", active + ":before", "current"] = writes
         if phase in ("changed", "custom"):
             counts["effect.alpha_recheck", active + ":after", "current"] = 1
             when = "before" if phase == "custom" else "after"
             counts["effect.alpha_recheck", active + ":" + when, "changed"] = 1
-        expected["alpha-" + phase] = counts
+        expected[prefix + phase] = counts
     return expected
+
+
+def position_predictions():
+    stages = {}
+    for case in ("grouped", "interleaved", "moving", "writer"):
+        counts = Counter()
+        writer = case == "writer"
+        ticks = 1 if writer else 8
+        for i in range(4 if writer else 128):
+            owner = 1 + (i % 32 if case == "interleaved" else i // 4)
+            key = f"{owner}/voice:{i + 1}"
+            counts["effect.position_write", key, "written"] = ticks
+            if writer or case == "interleaved" or i % 4 == 0:
+                counts["effect.position_prepare", key, "prepared"] = ticks
+        stages["position-" + case] = counts
+    return stages
 
 
 def extra_counts(db, name, label, actor_checks):
@@ -526,6 +574,8 @@ def extra_counts(db, name, label, actor_checks):
     elif name.startswith("crowd-"):
         ops = ("effect.order", "effect.owner", "effect.input", "effect.duration", "effect.passive",
                "effect.advance", "effect.release", "effect.start")
+    elif name.startswith("position-"):
+        ops = ("effect.position_prepare", "effect.position_write")
     elif name.startswith("parts-"):
         ops = ("effect.part_list", "rig.part_index", "fixture.parts")
     elif name.startswith("alpha-") and name not in PROGRAM_STAGES:
@@ -538,7 +588,7 @@ def extra_counts(db, name, label, actor_checks):
     elif name.startswith("motion-"):
         ops = ("motion.input", "motion.field", "motion.publish", "bridge.actor_motion", "bridge.actor_pose",
                "bridge.actor_wind", "bridge.advance_world_scene")
-        if name in ("motion-steady", "motion-fractional"):
+        if name in ("motion-prime", "motion-steady", "motion-fractional"):
             ops += ("animation.arrival", "animation.times", "bridge.animation_times",
                     "bridge.request_animation", "bridge.callback.animation")
     elif name.startswith("swap-"):
@@ -566,7 +616,7 @@ def extra_counts(db, name, label, actor_checks):
     else:
         return Counter()
     if name.startswith(("walk-", "motion-", "delta-", "callback-")):
-        ops += ("animation.rig_read",)
+        ops += ("animation.rig_read", "animation.idle_retained", "bridge.actor_runs")
     if actor_checks and name in ("walk-two", "delta-stable"):
         ops += POSE_OPS
         if name == "walk-two":
@@ -579,7 +629,7 @@ def extra_counts(db, name, label, actor_checks):
         key = str(entity)
         if op == "effect.order":
             key = resource
-        elif name in PROGRAM_STAGES or name.startswith(("parts-", "crowd-", "alpha-")) or op == "animation.rig_read":
+        elif name in PROGRAM_STAGES or name.startswith(("parts-", "crowd-", "alpha-", "position-")) or op == "animation.rig_read":
             key += "/" + resource
         elif op in ("effect.hint", "resource.model.prefetch"):
             key = resource
@@ -592,7 +642,7 @@ def extra_counts(db, name, label, actor_checks):
                     "motion.tile_read", "look.roster", "look.distance", "look.visibility", "fixture.look", "motion.field"):
             key += "/" + resource
         elif op in ("animation.times", "animation.arrival", "animation.clip_reuse", "animation.gait",
-                    "animation.playback") or (op == "bridge.request_animation" and
+                    "animation.playback", "animation.idle_retained") or (op == "bridge.request_animation" and
                                               name.startswith(("walk-", "delta-", "callback-"))):
             key += "/" + resource
             if op == "animation.times" and result == "read":
@@ -601,12 +651,20 @@ def extra_counts(db, name, label, actor_checks):
     return counts
 
 
-def verify(path, expected):
+def verify(path, expected, motion_mode=None):
     with capture(path) as (db, info):
         require(info["header"]["mode"] == "counters" and info["closed"] and not info["truncated"]
                 and not info["frameLosses"] and not info["endLosses"], f"{path}: incomplete counters")
         phases = list(db.execute("SELECT resource,entity,result,count FROM events WHERE op='fixture.update' ORDER BY id"))
         require([r[0] for r in phases] == list(expected), f"{path}: missing or unexpected updates")
+        # Older script captures predate the marker. Never infer native
+        # settlement from the absence of per-actor script callbacks.
+        markers = Counter(tuple(r) for r in db.execute(
+            "SELECT entity,resource,result,count FROM events WHERE op='fixture.motion_batch'"))
+        if motion_mode or markers:
+            wanted = Counter((label, motion_mode or "script", "active", 1)
+                             for name, label, _, _ in phases if name in ("walk-one", "walk-join", "walk-two"))
+            require(markers == wanted, f"{path}: motion batch missing {wanted - markers}, extra {markers - wanted}")
         for name, label, outcome, n in phases:
             require((outcome, n) == ("checked", 1), f"{name}: update failed or repeated")
             # A call with its own subject inherits the marker as source.
@@ -633,6 +691,8 @@ def main():
     parser.add_argument("effects", type=Path)
     parser.add_argument("lights", type=Path)
     parser.add_argument("crowd", type=Path, nargs="?", help="separate crowded owner and rig capture")
+    parser.add_argument("positions", type=Path, nargs="?", help="separate voice ownership and conversion capture")
+    parser.add_argument("--native-motion", action="store_true", help="require the marked native motion batch for walk stages")
     version = parser.add_mutually_exclusive_group()
     version.add_argument("--baseline", action="store_true", help="check 136ac38a with lamp and rig counters")
     version.add_argument("--original", action="store_true", help="check 88596083 before the motion and bow fixtures")
@@ -646,34 +706,48 @@ def main():
     version.add_argument("--effect-control", action="store_true", help="check the instrumented shield and program control")
     version.add_argument("--before-crowd", action="store_true", help="check the 77 updates at a381981d")
     version.add_argument("--crowd-control", action="store_true", help="check the instrumented 94-stage control")
+    version.add_argument("--before-idle", action="store_true", help="check the 94 stages before idle retention")
+    version.add_argument("--before-live-alpha", action="store_true", help="check 94 stages with idle retention and only the base alpha fixture")
+    version.add_argument("--alpha-control", action="store_true", help="check 106 stages before the live world alpha change")
     args = parser.parse_args()
     print("| Controlled update | Verified calls |\n| --- | --- |")
     try:
         effect_checks = not (args.baseline or args.original or args.before_expansion or args.before_walk
                              or args.prior or args.before_delta or args.before_actors or args.before_poses
                              or args.before_effects)
+        crowd_checks = effect_checks and not (args.before_effects or args.effect_control or args.before_crowd)
+        retain_idle = crowd_checks and not (args.crowd_control or args.before_idle)
+        require(not args.native_motion or crowd_checks, "Native motion requires the marked 94-stage fixture")
         effects, lights = predictions(args.baseline, effect_checks, args.effect_control)
         if not args.baseline and not args.original:
-            effects = {**bow_predictions(), **effects, **motion_predictions(not args.before_expansion)}
+            effects = {**bow_predictions(), **effects, **motion_predictions(not args.before_expansion, retain_idle)}
             if not args.before_expansion:
                 effects.update(look_predictions(args.before_walk))
             effects.update(swap_predictions())
             if not args.before_expansion:
-                effects.update(walk_predictions(args.before_walk))
+                effects.update(walk_predictions(args.before_walk, retain_idle, args.native_motion))
                 if not args.before_walk and not args.prior:
                     effects.update(delta_predictions(args.before_delta))
                     if not args.before_delta and not args.before_poses:
                         actor_predictions(effects, args.before_actors)
         if effect_checks:
             program_predictions(effects, args.effect_control)
-        crowd_checks = effect_checks and not (args.before_effects or args.effect_control or args.before_crowd)
         require(crowd_checks == bool(args.crowd), "Supply the third capture for the current suite or select a historical version")
         if crowd_checks:
             rig_predictions(effects, args.crowd_control)
-        verify(args.effects, effects)
+        motion_mode = "kernel" if args.native_motion else "script" if retain_idle else None
+        verify(args.effects, effects, motion_mode)
         verify(args.lights, lights)
         if crowd_checks:
-            verify(args.crowd, crowd_predictions(args.crowd_control))
+            crowd = crowd_predictions(args.crowd_control)
+            if retain_idle and not args.before_live_alpha:
+                crowd.update(alpha_predictions("alpha-live-", direct=not args.alpha_control))
+                crowd.update(alpha_predictions("alpha-subclass-", direct=False))
+            verify(args.crowd, crowd)
+        require(bool(args.positions) == (retain_idle and not args.before_live_alpha and not args.alpha_control),
+                "Supply the separate position capture for the current suite only")
+        if args.positions:
+            verify(args.positions, position_predictions())
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

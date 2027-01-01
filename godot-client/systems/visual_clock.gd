@@ -39,7 +39,7 @@ static func whole_step(now: float, previous: float) -> int:
 
 # With no tick callback or model timers, keep the same fractional clock
 # and follow the host. The owner has already verified the native sound writer.
-func advance_passive(delta: float, host: Node3D, visual = null) -> bool:
+func advance_passive(delta: float, host: Node3D, visual, audio, prepared := false) -> bool:
 	if closed or not started or runtime == null or runtime.disposed: return false
 	var sound: Variant = runtime.state.sound118
 	var model_only: bool = runtime.state.programPhaseFa == 0
@@ -55,7 +55,7 @@ func advance_passive(delta: float, host: Node3D, visual = null) -> bool:
 	last_native_quiet = false
 	elapsed_ms = accumulate_ms(elapsed_ms, delta)
 	previous_ms = floor(elapsed_ms)
-	if sound != null: runtime.clock_sound_position.call(int(sound), host.global_position)
+	if sound != null: audio.move_passive_clock(int(sound), host, prepared)
 	frames += 1
 	return true
 

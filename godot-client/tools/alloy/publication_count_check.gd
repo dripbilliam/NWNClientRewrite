@@ -149,6 +149,9 @@ func _roster() -> bool:
 
 func _motion_ticks(name: String, seconds: float, ticks := 1) -> bool:
 	var token := _stage(name)
+	if name in ["walk-one", "walk-join", "walk-two"]:
+		Recorder.event("fixture.motion_batch", -1, -1, -1, -1, "kernel" if _world.motion.use_native_batch else "script",
+				"publication_count_check", "active")
 	for i in ticks:
 		_world._profile_process(seconds)
 		if not _presenter._sync_actors(_world, seconds):

@@ -3,7 +3,12 @@ extends RefCounted
 const Recorder := preload("res://tools/alloy/work_trace.gd")
 const Fixture := preload("res://tools/alloy/bound_alpha_check.gd")
 const World := preload("res://systems/native_render/live_world.gd")
+const LiveWorld := preload("res://systems/native_render/live_world_pending_appearances.gd")
 const Actor := preload("res://systems/native_render/actor_instance.gd")
+
+# Even an otherwise identical subclass must retain selection and lease checks.
+class CustomWorld extends LiveWorld:
+	pass
 
 class CustomLayer extends "res://systems/native_render/actor_alpha/actor-alpha-owner.gd":
 	func set_alpha(value: float, model_indices: Array = [0], gob_flag18 := false, colour_shift := true) -> bool:
@@ -27,11 +32,15 @@ static func _matches(body: Actor, value: float) -> bool:
 	return true
 
 static func run_counts(tree_root: Node, stage: Callable) -> bool:
+	if not _world_counts(tree_root, stage, World.new(), "alpha-"): return false
+	if not _world_counts(tree_root, stage, LiveWorld.new(), "alpha-live-"): return false
+	return _world_counts(tree_root, stage, CustomWorld.new(), "alpha-subclass-")
+
+static func _world_counts(tree_root: Node, stage: Callable, world: World, prefix: String) -> bool:
 	# Keep the four real duration clocks and their audio fixture, but use
 	# the actual world, actor, model owner and selection methods.
 	var fx = Fixture.duration_fixture(tree_root, true, func(_id, _pivot, _rgb, _world): return false)
 	var scene: Node = fx.world
-	var world := World.new()
 	scene.add_child(world)
 	world.set_process(false)
 	world.desired = fx.world.desired
@@ -45,7 +54,7 @@ static func run_counts(tree_root: Node, stage: Callable) -> bool:
 	for tick in 4: fx.advance(0.016)
 	var runtime = fx.entries[3].runtime
 	var start: int = runtime.clock.frames
-	var token: int = stage.call("alpha-owner")
+	var token: int = stage.call(prefix + "owner")
 	var ok := true
 	for tick in 32:
 		fx.advance(0.016)
@@ -54,7 +63,7 @@ static func run_counts(tree_root: Node, stage: Callable) -> bool:
 
 	# Changing the selection in the first callback affects the nested
 	# write immediately. The outer write must finish on its own snapshot.
-	token = stage.call("alpha-nested")
+	token = stage.call(prefix + "nested")
 	var nested := []
 	var original := body.renderer_alpha_primary_models.duplicate()
 	body.actor_alpha.models[0].highlight_state_changed.connect(func():
@@ -68,14 +77,14 @@ static func run_counts(tree_root: Node, stage: Callable) -> bool:
 	Recorder.end(token, "checked" if ok else "failed")
 
 	# The first touch can emit metadata notifications before publication.
-	token = stage.call("alpha-first-touch")
+	token = stage.call(prefix + "first-touch")
 	body.remove_meta(fx.ACTOR_PROGRAM_TOUCHED)
 	var touched: Dictionary = fx.update_constant_alpha(3, 1, 0, 0.625)
 	ok = ok and touched.available and body.has_meta(fx.ACTOR_PROGRAM_TOUCHED) and _matches(body, 0.625)
 	Recorder.end(token, "checked" if ok else "failed")
 
 	# A custom model owner may mutate the selection it receives.
-	token = stage.call("alpha-custom-layer")
+	token = stage.call(prefix + "custom-layer")
 	var saved = body.actor_alpha
 	body.actor_alpha = CustomLayer.new()
 	for index in 17: body.actor_alpha.begin_model(index)
@@ -86,7 +95,7 @@ static func run_counts(tree_root: Node, stage: Callable) -> bool:
 
 	# A proven predecessor is writable until its binding changes, including
 	# when that change occurs inside a publication. Recheck the actual lease.
-	token = stage.call("alpha-changed")
+	token = stage.call(prefix + "changed")
 	world.desired[1].key = "replacement"
 	var first: Dictionary = fx.update_constant_alpha(3, 1, 0, 0.5)
 	body.actor_alpha.models[0].highlight_state_changed.connect(func():
@@ -100,7 +109,7 @@ static func run_counts(tree_root: Node, stage: Callable) -> bool:
 	Recorder.end(token, "checked" if ok else "failed")
 
 	# A custom selector can invalidate the owner before the first write.
-	token = stage.call("alpha-custom")
+	token = stage.call(prefix + "custom")
 	var custom := Fixture.Body.new()
 	_install(world, custom)
 	var initial: Dictionary = fx.update_constant_alpha(3, 1, 0, 0.5)

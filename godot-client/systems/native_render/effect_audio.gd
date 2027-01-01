@@ -6,12 +6,28 @@ extends "res://systems/world_audio.gd"
 # Stable identity of this owner for comparison with mutable phase callbacks.
 var visual_clock_writer: Callable = move_visual_clock
 
+const Trace := preload("res://tools/alloy/work_trace.gd")
+var _passive_point: Color
+
+# Only the exact native writer is eligible. A new lead (or the first
+# audible follower of a silent lead) always samples the live pivot.
+func move_passive_clock(id: int, host: Node3D, prepared: bool) -> void:
+	if not prepared: _passive_point = _voice_point(id, host.global_position)
+	_write_point(id, _passive_point)
+
 func move_visual_clock(id: int, point: Vector3) -> void:
-	var voice: Variant = voices.get(id)
-	if voice == null: return
+	_write_point(id, _voice_point(id, point))
+
+static func _voice_point(id: int, point: Vector3) -> Color:
+	if Trace.active: Trace.event("effect.position_prepare", -1, -1, -1, -1, "voice:%d" % id, "effect_audio.gd:_voice_point", "prepared")
 	# Colour components are binary32 even on a double-precision build.
 	# Round the three world coordinates together and preserve the zero height offset.
-	var xyz := Color(point.x, -point.z, point.y)
+	return Color(point.x, -point.z, point.y)
+
+func _write_point(id: int, xyz: Color) -> void:
+	var voice: Variant = voices.get(id)
+	if voice == null: return
+	if Trace.active: Trace.event("effect.position_write", -1, -1, -1, -1, "voice:%d" % id, "effect_audio.gd:_write_point", "written")
 	# 0x1401e15a0 writes a fixed XYZ even for blank SoundDuration.
 	# create_sound owns the triple. Public history and snapshots copy it.
 	var position: Array = voice.position

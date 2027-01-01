@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][string]$Install,
     # Include the effect and lighting trials when given the exported DensePerf headers.
-    [string]$WindowAreas
+    [string]$WindowAreas,
+    [switch]$NativeMotion
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../../../..").Path
@@ -31,7 +32,8 @@ $scripts = @($test,'tools/alloy/work_trace_host_check.gd','tools/alloy/program_t
          'systems/native_render/effect_model.gd','systems/native_render/placeable_lights.gd')
 if ($WindowAreas) {
     $areas = (Resolve-Path -LiteralPath $WindowAreas).Path
-    $cases += 'publication_count_check','light_publication_check','crowd_count_check'
+    $cases += 'publication_count_check','light_publication_check','crowd_count_check','position_count_check','idle_playback_check'
+    $scripts += 'tools/alloy/position_count_check.gd','tools/alloy/effect_position_check.gd','tools/alloy/idle_playback_check.gd'
     $scripts += 'tools/alloy/crowd_count_check.gd','tools/alloy/effect_owner_count_check.gd'
     $scripts += 'tools/alloy/effect_part_count_check.gd','tools/alloy/alpha_owner_count_check.gd'
     $scripts += 'systems/native_data/visual_definition.gd','systems/native_render/actor_instance.gd'
@@ -65,6 +67,12 @@ $traces = foreach ($order in $cases) {
     } elseif ($order -eq 'crowd_count_check') {
         $script = "tools/alloy/$order.gd"
         $marker = 'Crowd counts verified'
+    } elseif ($order -eq 'position_count_check') {
+        $script = "tools/alloy/$order.gd"
+        $marker = 'Voice position counts verified'
+    } elseif ($order -eq 'idle_playback_check') {
+        $script = "tools/alloy/$order.gd"
+        $marker = 'Idle controls verified'
     } elseif ($order -eq 'light_publication_check') {
         $script = "tools/alloy/$order.gd"
         $marker = 'Light publication counts verified'
@@ -110,6 +118,8 @@ $traces = foreach ($order in $cases) {
 & py -3.12 -B "$PSScriptRoot/ice_lookup.py" $traces[0] $traces[1]
 if ($LASTEXITCODE) { throw 'Ice lookup validation failed.' }
 if ($WindowAreas) {
-    & py -3.12 -B "$PSScriptRoot/publication_counts.py" $traces[2] $traces[3] $traces[4]
+    $mode = @()
+    if ($NativeMotion) { $mode += '--native-motion' }
+    & py -3.12 -B "$PSScriptRoot/publication_counts.py" $traces[2] $traces[3] $traces[4] $traces[5] @mode
     if ($LASTEXITCODE) { throw 'Effect or lighting count validation failed.' }
 }

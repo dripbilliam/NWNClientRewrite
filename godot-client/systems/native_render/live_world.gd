@@ -1766,7 +1766,7 @@ func apply_poses(include_statics: bool=false, dirty_transforms_only: bool=false)
 	var changed_poses := motion.take_display_pose_changes() if dirty_transforms_only else {}
 	var filter_transforms := dirty_transforms_only and motion.has_complete_display_changes
 	for id in instances if include_statics else motion.objects:
-		apply_pose(int(id), not filter_transforms or changed_poses.has(id))
+		apply_pose(int(id), not filter_transforms or changed_poses.has(id), dirty_transforms_only and not include_statics)
 
 func _request_look(id: int, actor: DevelopmentActorInstance, state: Dictionary, movement: Dictionary) -> void:
 	var selected := look_targets.select(self, id, state, movement)
@@ -1813,7 +1813,7 @@ func _request_look(id: int, actor: DevelopmentActorInstance, state: Dictionary, 
 		actor.rigs.begin_alloy_look(id, selected, target_part, actor.look_part,
 			actor.look_arcs, look_targets.range_limit)
 
-func apply_pose(id: int, publish_transform: bool=true) -> void:
+func apply_pose(id: int, publish_transform: bool=true, ordinary_tick: bool=false) -> void:
 	const EMPTY := {}
 	if not instances.has(id) or not desired.has(id): return
 	var wanted: Dictionary=desired[id]
@@ -1909,7 +1909,17 @@ func apply_pose(id: int, publish_transform: bool=true) -> void:
 			animations[id]=[code,speed]; stats.animation_changes+=1
 		var animation_trace := Trace.begin("animation.base", id, -1, -1, -1, str(code), "live_world.gd:apply_pose") if trace else 0
 		if is_instance_valid(combat):
-			combat.base_frame(id, code, speed, CombatMotion.remaining_path(movement), state.get("field8D6") if code==0 or code==1 or code==9 else null, gait, bool(movement.get("finished", false)))
+			# Only the simulation tick may leave a settled rest alone. A packet
+			# reasserts its base even if it did not publish a transform.
+			var idle: bool = ordinary_tick and code == 0 and same_input and speed == 1.0 and transform_input == null \
+					and not movement.active and not movement.get("finished", false) \
+					and movement.get("path") is Array and movement.path.is_empty() \
+					and movement.get("correction") == 0 and movement.get("script") == 0 and movement.get("correctionCue") == null \
+					and movement.get("facingTurn") == null and not movement.get("driveHeld", false) \
+					and not movement.get("previewAnimationPending", false) and not movement.get("previewBase", false) \
+					and installed.get(id) == wanted.get("key") and not hidden.has(id) and state.get("animation", 0) == 0
+			combat.base_frame(id, code, speed, CombatMotion.remaining_path(movement), state.get("field8D6") if code==0 or code==1 or code==9 else null, gait, bool(movement.get("finished", false)),
+					object if idle else null, int(motion_revisions.get(id, -1)) if idle else -1)
 			# Original movement/turn requests enter private playback; they must not
 			# replace the replicated base state or reset a running combat cue.
 			if movement.get("correctionCue") is Dictionary: combat.movement_cue(id,movement.correctionCue)
