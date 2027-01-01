@@ -10,7 +10,7 @@ Use [the function inventory](CX-FUNCTIONS.txt) for current status, [the three ph
 
 ## Integration status
 
-**31 December 2026 · Work diagnostics (#57).** In Alloy, open **General → Performance → Work diagnostics**. Capture defaults to Off. Use Counters for repeated work, Entity for a single actor and the work it causes, Full for ancestry and timed spans, or Hitches for a rolling capture. The [capture and report guide](../godot-client/tools/alloy/work_trace/README.md) covers live reads, expected counts, overhead checks, Tracy and the conditions for a matched stock comparison. See [crowd and rig checks](#december-31-crowd-and-rig-checks) for the latest controlled checks.
+**31 December 2026 · Work diagnostics (#57).** In Alloy, open **General → Performance → Work diagnostics**. Capture defaults to Off. Use Counters for repeated work, Entity for a single actor and the work it causes, Full for ancestry and timed spans, or Hitches for a rolling capture. The [capture and report guide](../godot-client/tools/alloy/work_trace/README.md) covers live reads, expected counts, overhead checks, Tracy and the conditions for a matched stock comparison. See [live crowd frame times](#december-31-live-crowd-frame-times) for the six-run comparison and [crowd and rig checks](#december-31-crowd-and-rig-checks) for the operation counts.
 
 **29 December 2026 · All three phases complete.** The [function inventory](CX-FUNCTIONS.txt) records 63 verified native integrations. See the [functional checks](#focused-output-checks-on-v0186) and [matched measurements](#walking-measurements-on-v0186). The client uses the stable CX v0.18.6 renderer and native Rust. Godot still hosts the application, networking interface, gameplay state and input services. Only Alloy renders the client.
 
@@ -157,6 +157,37 @@ CX `DbAnim.GetAnimation` still resolves the primary length. The immediate base r
 For each visibility case, two observers share two positions across 16 updates. One is out of range. Numeric keys take precedence even when null. A missing numeric key permits one text lookup. The 160 selections, 160 position reads and 320 distance checks were unchanged. The visibility table is optional and these cases do not estimate its frequency in live play. CX retains head movement and fade.
 
 The existing actor checks passed, including 972 gait requests, 80 provider comparisons, 132 playback rows, 13 target cases, native movement, equipment and footfalls. These tests establish functional counts. No live performance comparison ran while the user's game was open.
+
+### December 31 live crowd frame times
+
+**The eight batches produced no repeatable FPS gain in the live crowd.** The current build averaged 0.174 ms slower than the original baseline and 0.240 ms faster than the build immediately before the last batch. Both comparisons reversed direction on the second pass. The first two eligible windows of every run gave a similar overall result at equal duration, 15.348 ms before all eight batches and 15.527 ms on the current build. With two runs per build, the variation is too large to attribute either small difference to the code.
+
+| NWNAnalog build | Run means (ms) | Intervals / time | Pooled ms | FPS | ≥18 ms | Worst ms | Mean actors / effect models |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before eight batches `5606baec` | 15.816 / 14.916 | 3,278 / 50.03 s | 15.263 | 65.52 | 216 (6.59%) | 23.29 | 47.67 / 96.00 |
+| Before last batch `a381981d` | 16.206 / 15.181 | 3,832 / 60.07 s | 15.677 | 63.79 | 340 (8.87%) | 28.93 | 47.58 / 94.80 |
+| Current `bdb986df` | 15.435 / 15.439 | 3,890 / 60.05 s | 15.437 | 64.78 | 272 (6.99%) | 25.44 | 47.84 / 96.00 |
+
+The live DensePerf module `fd0f9c79` had 48 walkers, with four effects requested on each of 32 walkers. All six sessions ran on the secondary display at 3440×1369, native scale, four active point shadows and sun shadows, with the same v0.18.6 client and Rust renderer. Each session started a fresh private server. The order was baseline, current, preceding, preceding, current, baseline. Movement, area travel, rejoin and disconnect passed in each session, with zero final faults and no remaining texture references. This compares NWNAnalog revisions only.
+
+[The incident analyzer](../godot-client/tools/alloy/work_trace/incident_stages.py) selected 17 complete, focused ten-second windows inside the six 36-second crowd samples. Each interval had one engine update per presentation, with no texture retries or log losses. For each build, mean frame time is total elapsed time divided by accepted intervals. The three builds contributed 11,000 intervals in total. The first baseline session contributed two windows and each other session contributed three. None of the accepted intervals reached 30 ms.
+
+| Selected stages (mean ms per interval) | Before eight batches | Before last batch | Current |
+| --- | ---: | ---: | ---: |
+| Motion | 1.333 | 1.298 | 1.283 |
+| Pose inputs | 2.623 | 2.693 | 2.679 |
+| Actors | 2.126 | 2.236 | 2.170 |
+| Effect sources and records | 0.174 | 0.176 | 0.167 |
+| Effect visuals | 1.736 | 1.710 | 1.697 |
+| Protocol | 0.285 | 0.294 | 0.289 |
+| World request | 2.914 | 2.996 | 2.970 |
+| Present | 0.989 | 1.008 | 1.009 |
+
+The last change shifted some work between effect sources and records. Together those stages fell by just 0.010 ms from the preceding build. Motion and effect visuals together fell by about 0.090 ms from the original baseline. Pose inputs and actor processing still cost 4.85 ms together. The current main thread used 15.32 ms of CPU time per interval. Delayed GPU timings across the longer walks averaged 11.01 ms over 4,662 reported graphics intervals for 4,677 presentations. These clocks overlap.
+
+**Protocol processing showed the largest increase at the saved incident peaks.** It averaged 0.289 ms across all 3,890 current intervals and 3.252 ms at 51 saved incident peaks. It took at least 2 ms at 41 of those peaks and 6.598 ms in the worst 25.443 ms frame. The logger groups incidents, so the 51 peaks describe only a subset of the 272 slow intervals. They do not establish a network or server cause.
+
+In the separate 1280×800 movement and camera test, [matching by instance and active NPC counts](../godot-client/tools/alloy/compare_live.cjs) retained only 100 equivalent frames against the original baseline (15.607 to 15.415 ms) and 105 against the preceding build (15.272 to 15.559 ms). Coverage was 36–38% and effect counts could differ. These short samples are excluded from the crowd totals.
 
 ### December 31 crowd and rig checks
 
