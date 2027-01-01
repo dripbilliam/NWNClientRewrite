@@ -69,6 +69,8 @@ spec[._-]*
 
 rig_
 
+ Mother/*
+ Mother
 # Local Tracy profiling and experimental rig builds.
 /godot-client/tools/native_parity/nwn_tracy_*
 /godot-client/tools/native_parity/build_rig_*
@@ -144,3 +146,8 @@ rig_
 /evidence/
 /tooling/rea/
 /NWNee-Research.code-workspace
+Mother/Content*
+NWN-Asset-Catalogue/Sources.csv
+NWN-Asset-Catalogue/Search.sql
+NWN-Asset-Catalogue/.gitignore
+NWN-Asset-Catalogue/README.md
