@@ -1494,15 +1494,36 @@ func _release_free_pointer() -> void:
 func free_active() -> bool:
 	return _free_camera.get("active", false)
 
-# Windows can dispatch focus loss while the managed draw owns the host.
+# Windows can dispatch focus loss during Interact admission as well as draw.
 # Keep real release notifications in order until that call has unwound.
 var _presenting := false
+var _syncing_interaction := false
 var _focus_releases: Array[Callable] = []
 
 func hold_focus_release(release: Callable) -> bool:
-	if not _presenting: return false
+	if not _presenting and not _syncing_interaction: return false
 	if not _focus_releases.has(release): _focus_releases.append(release)
 	return true
+
+func _drain_focus_releases(owner: int, epoch: int) -> bool:
+	if _presenting or _syncing_interaction or _focus_releases.is_empty(): return true
+	var releases := _focus_releases
+	_focus_releases = []
+	for release in releases:
+		if not owner or _owner_id != owner or _generation != epoch: return false
+		if release.is_valid(): release.call()
+	return _owner_id == owner and _generation == epoch
+
+func _sync_interaction(interaction, world, suspended: bool) -> bool:
+	# A hidden HUD can still admit the player's controls through suspend().
+	# Commit the view and mouse owner before delivering a physical loss.
+	var owner := _owner_id
+	var epoch := _generation
+	_syncing_interaction = true
+	var result: String = interaction.suspend(epoch, world) if suspended else interaction.sync(epoch)
+	_syncing_interaction = false
+	var current := _drain_focus_releases(owner, epoch)
+	return _accept(result) and current and _fault.is_empty()
 
 func free_lost() -> void:
 	if _owner_id and _free_camera.get("armed", false):
@@ -2166,7 +2187,7 @@ func _clear_party_panel(ui, world, retained_owner := -1) -> bool:
 			and ui.generation == _generation and ui.presentation_admitted
 	if not _accept(_release_hud_strips(ui, suspended, retained_owner)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.desktop) and is_instance_valid(ui.desktop.alloy_spells):
-		if ui.alloy_interact != null and not _accept(ui.alloy_interact.suspend(_generation, world)): return false
+		if ui.alloy_interact != null and not _sync_interaction(ui.alloy_interact, world, true): return false
 		if not _accept(ui.desktop.alloy_spells.suspend(_generation, world)): return false
 	if is_instance_valid(ui) and is_instance_valid(ui.inventory) and ui.inventory.alloy_inventory != null:
 		var cx = ui.inventory.alloy_inventory
@@ -2331,7 +2352,7 @@ func _sync_party_panel(ui, world) -> bool:
 	DropTrace.mark(DropTrace.SPELLBOOK)
 	if not _accept(ui.desktop.alloy_spells.sync(_generation, get_tree())): return false
 	DropTrace.mark(DropTrace.INTERACTION)
-	if not _accept(ui.alloy_interact.sync(_generation)): return false
+	if not _sync_interaction(ui.alloy_interact, world, false): return false
 	var shortcuts = ui.desktop.quickbar
 	if not _accept(ClassDB.class_call_static(BACKEND, &"hud_compass", _generation, player.id,
 			int(shortcuts.quickbar_id >= 0),
@@ -3238,11 +3259,7 @@ func present_world(delta: float, controlled_id: int, now_ms: int, wind: Array, k
 	_presenting = false
 	if not _focus_releases.is_empty():
 		if functional_check: print("ALLOY focus release after draw • ", _focus_releases.size())
-		var releases := _focus_releases
-		_focus_releases = []
-		for release in releases:
-			if _owner_id != owner or _generation != epoch or not owner: return false
-			if release.is_valid(): release.call()
+		if not _drain_focus_releases(owner, epoch): return false
 	if result == "textures_pending":
 		# CX has cleared LevelPresented until the next submission. A
 		# retained picture cannot authorize a keyboard or pointer command.

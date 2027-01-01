@@ -8,6 +8,79 @@ const ACTOR := 0xffffffff
 const MEMBER := 0x80000017
 var errors: Array[String] = []
 var events: Array = []
+var _alloy_renderer
+
+class ChatProbe extends "res://tools/alloy/cx_chat.gd":
+	func _state(focused: bool, window_lost := false) -> String:
+		ui.events.append([focused, window_lost])
+		return ""
+	func _receive() -> String:
+		ui.events.append("receive")
+		return ""
+
+class FocusOwner extends Node:
+	var closed := false
+	var generation := 2
+	var desktop
+	var alloy_interact
+	var events := []
+	var chat: ChatProbe
+	var mode := ""
+	func release_mouse() -> void:
+		events.append("mouse")
+	func suspend(epoch: int, _world) -> String:
+		events.append("hidden")
+		return sync(epoch)
+	func sync(_epoch: int) -> String:
+		events.append("enter")
+		chat.notification(NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+		chat.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+		chat.notification(NOTIFICATION_WM_WINDOW_FOCUS_IN)
+		if mode == "stale": chat.view += 1
+		if mode == "retired": get_tree().get("_alloy_renderer")._generation += 1
+		events.append("return")
+		return "refused" if mode == "failure" else ""
+
+class FocusPresenter extends "res://tools/alloy/live_world.gd":
+	var reply := ""
+	func _accept(result: Variant) -> bool:
+		reply = result
+		return reply.is_empty()
+
+func _interaction_focus_checks() -> void:
+	var owner := FocusOwner.new()
+	root.add_child(owner)
+	owner.desktop = owner
+	owner.alloy_interact = owner
+	owner.chat = ChatProbe.new()
+	owner.add_child(owner.chat)
+	owner.chat.setup(owner)
+	owner.chat.generation = owner.generation
+	owner.chat._opened = true
+	var presenter := FocusPresenter.new()
+	_alloy_renderer = presenter
+	presenter._owner_id = owner.get_instance_id()
+	for mode in ["visible", "hidden", "failure", "stale", "retired"]:
+		presenter._generation = owner.generation
+		owner.mode = mode
+		owner.events.clear()
+		owner.chat.keyboard = true
+		var ok := presenter._sync_interaction(owner, null, mode == "hidden")
+		var expected := ["enter", "return"]
+		if mode == "hidden": expected.push_front("hidden")
+		var stale: bool = mode in ["stale", "retired"]
+		if not stale: expected.append_array(["mouse", [false, true], "receive"])
+		_check(owner.events == expected and presenter._focus_releases.is_empty() and owner.chat.keyboard == stale,
+				"Interaction focus " + mode + " " + str(owner.events))
+		_check(ok == (mode not in ["failure", "retired"]) and (presenter.reply == "refused") == (mode == "failure"),
+				"Interaction result " + mode)
+	owner.events.clear()
+	owner.chat.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_check(owner.events == ["mouse", [false, true], "receive"], "Focus outside interaction was deferred")
+	owner.chat._opened = false
+	owner.free()
+	_alloy_renderer = null
+	presenter.free()
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -469,6 +542,7 @@ func _minimized_checks(ui, desk, panel) -> void:
 	presenter.free()
 
 func _run() -> void:
+	_interaction_focus_checks()
 	_scale_checks()
 	var ui := Gameplay.new()
 	ui.alloy_party = true
